@@ -166,10 +166,12 @@ public class HomeActivity extends Activity {
         cwRow.removeAllViews();
         if (cw.isEmpty()) {
             cwLabel.setVisibility(View.GONE);
-            ((LinearLayout) cwRow.getParent()).setVisibility(View.GONE);
+            // Row parents are HorizontalScrollViews, not LinearLayouts:
+            // casting to LinearLayout throws ClassCastException here.
+            ((View) cwRow.getParent()).setVisibility(View.GONE);
         } else {
             cwLabel.setVisibility(View.VISIBLE);
-            ((LinearLayout) cwRow.getParent()).setVisibility(View.VISIBLE);
+            ((View) cwRow.getParent()).setVisibility(View.VISIBLE);
             int n = Math.min(20, cw.size());
             for (int i = 0; i < n; i++) {
                 final ProgressStore.Entry e = cw.get(i);
@@ -184,10 +186,10 @@ public class HomeActivity extends Activity {
         favRow.removeAllViews();
         if (favs.isEmpty()) {
             favLabel.setVisibility(View.GONE);
-            ((LinearLayout) favRow.getParent()).setVisibility(View.GONE);
+            ((View) favRow.getParent()).setVisibility(View.GONE);
         } else {
             favLabel.setVisibility(View.VISIBLE);
-            ((LinearLayout) favRow.getParent()).setVisibility(View.VISIBLE);
+            ((View) favRow.getParent()).setVisibility(View.VISIBLE);
             int n = Math.min(20, favs.size());
             for (int i = 0; i < n; i++) {
                 final Item it = favs.get(i);
@@ -203,6 +205,10 @@ public class HomeActivity extends Activity {
             if (!cw.isEmpty()) updateHero(cw.get(0).item);
             else if (!favs.isEmpty()) updateHero(favs.get(0));
             else clearHero();
+        } else {
+            // Returning from the player: refresh the retained hero so its
+            // Play/Resume label picks up the new progress point.
+            updateHero(heroItem);
         }
         statusView.setText(favs.size() + " favorites  •  " + cw.size() + " in progress");
     }
@@ -236,9 +242,12 @@ public class HomeActivity extends Activity {
     }
     private void fetchKind(final String kind) {
         if ("MOVIE".equals(kind)) recentTriedMovie = true; else recentTriedSeries = true;
-        Api.streams(profile, kind, null, new Api.Cb<List<Item>>() {
+        // Snapshot the profile: reading the field in the callback could
+        // save this fetch under a different profile if it changed meanwhile.
+        final Profile p = profile;
+        Api.streams(p, kind, null, new Api.Cb<List<Item>>() {
             public void done(final List<Item> items, final String err) {
-                if (err == null) DataCache.saveItems(HomeActivity.this, profile.name, kind, "all", items);
+                if (err == null) DataCache.saveItems(HomeActivity.this, p.name, kind, "all", items);
                 runOnUiThread(new Runnable() { public void run() { loadRecentRow(); } });
             }
         });
@@ -252,11 +261,11 @@ public class HomeActivity extends Activity {
         recentRow.removeAllViews();
         if (dated.isEmpty()) {
             recentLabel.setVisibility(View.GONE);
-            ((LinearLayout) recentRow.getParent()).setVisibility(View.GONE);
+            ((View) recentRow.getParent()).setVisibility(View.GONE);
             return;
         }
         recentLabel.setVisibility(View.VISIBLE);
-        ((LinearLayout) recentRow.getParent()).setVisibility(View.VISIBLE);
+        ((View) recentRow.getParent()).setVisibility(View.VISIBLE);
         int n = Math.min(20, dated.size());
         for (int i = 0; i < n; i++) {
             final Item it = dated.get(i);

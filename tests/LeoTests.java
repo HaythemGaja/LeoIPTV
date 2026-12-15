@@ -1,6 +1,7 @@
 package com.leo.iptv;
 
 import java.util.List;
+import java.util.Locale;
 
 // Minimal plain-JVM regression tests (no JUnit, no emulator, no network).
 // Covers only pure logic that does not call stubbed Android APIs at runtime:
@@ -84,7 +85,7 @@ public class LeoTests {
         try { ok("color null group no crash", new Item("x", null, "LIVE", "u", "").color() == 0xFF00C2A8); }
         catch (Exception e) { ok("color null group no crash (threw " + e + ")", false); }
         ok("color news", new Item("x", "News HD", "LIVE", "u", "").color() == 0xFF2563EB);
-        eq("key", "n\nu", new Item("n", "", "LIVE", "u", "").key());
+        eq("key", "1:nu", new Item("n", "", "LIVE", "u", "").key());
 
         // ---- ProgressStore ----
         eq("fmtTime zero", "0:00", ProgressStore.fmtTime(0));
@@ -109,6 +110,41 @@ public class LeoTests {
         ok("safe long names <= 64 chars", DataCache.safe(a).length() <= 64);
         eq("safe short unchanged", "my-profile_1.ts", DataCache.safe("my-profile_1.ts"));
         eq("safe null", "", DataCache.safe(null));
+
+        // ---- Second pass: Item.key must not collide across the name/url boundary ----
+        eq("key length-prefixed", "1:nu", new Item("n", "", "LIVE", "u", "").key());
+        ok("key newline names differ",
+            !new Item("a\nb", "", "LIVE", "c", "").key()
+                .equals(new Item("a", "", "LIVE", "b\nc", "").key()));
+        eq("key null name", "0:u", new Item(null, "", "LIVE", "u", "").key());
+
+        // ---- Second pass: initials treat punctuation as a word break ----
+        eq("initials hyphenated", "SM", new Item("Spider-Man", "", "LIVE", "u", "").initials());
+        eq("initials hyphen two words", "BO", new Item("BBC-One", "", "LIVE", "u", "").initials());
+
+        // ---- Second pass: case mapping must not depend on the device locale ----
+        Locale prevLocale = Locale.getDefault();
+        try {
+            Locale.setDefault(new Locale("tr", "TR"));
+            ok("color KIDS in tr locale",
+                new Item("x", "KIDS", "LIVE", "u", "").color() == 0xFFD97706);
+            eq("initials istanbul in tr locale", "IS",
+                new Item("istanbul", "", "LIVE", "u", "").initials());
+        } finally { Locale.setDefault(prevLocale); }
+
+        // ---- Second pass: M3U name keeps commas inside the name/attributes ----
+        List<Item> comma = PlaylistParser.parseM3U(
+            "#EXTINF:-1 group-title=\"News, World\",BBC One, HD\n"
+            + "http://cdn.example.com/bbc.ts\n");
+        eq("m3u comma count", 1, comma.size());
+        eq("m3u comma-in-name kept", "BBC One, HD", comma.get(0).name);
+        eq("m3u comma-in-group kept", "News, World", comma.get(0).group);
+
+        // ---- Second pass: sanitized cache names must not collide with clean ones ----
+        ok("safe sanitized differs from clean", !DataCache.safe("a/b").equals(DataCache.safe("a_b")));
+        ok("safe space differs from underscore", !DataCache.safe("a b").equals(DataCache.safe("a_b")));
+        eq("safe clean underscore unchanged", "a_b", DataCache.safe("a_b"));
+        ok("safe sanitized keeps hash suffix", DataCache.safe("a/b").startsWith("a_b-"));
 
         System.out.println("RESULT pass=" + pass + " fail=" + fail);
         System.exit(fail == 0 ? 0 : 1);

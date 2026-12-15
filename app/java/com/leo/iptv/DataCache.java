@@ -18,6 +18,11 @@ public class DataCache {
     static String safe(String s) {
         if (s == null) return "";
         String t = s.replaceAll("[^A-Za-z0-9._-]", "_");
+        // Sanitizing is lossy ("a/b" and "a b" both become "a_b"), so a
+        // changed name keeps a hash of the original to stay distinct from
+        // the clean name it sanitized to. Item cache keys contain "|",
+        // so their filenames change once and simply refetch.
+        if (!t.equals(s)) t = t + "-" + Integer.toHexString(s.hashCode());
         // Keep a hash of the full name past the truncation point, so two
         // long profile names sharing a 60-char prefix do not collide.
         if (t.length() > 60) t = t.substring(0, 51) + "-" + Integer.toHexString(s.hashCode());

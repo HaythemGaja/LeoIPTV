@@ -114,7 +114,9 @@ public class PlayerActivity extends Activity {
         back30Btn = (Button) findViewById(R.id.btn_back30);
         fwd30Btn = (Button) findViewById(R.id.btn_fwd30);
         seekBar = (SeekBar) findViewById(R.id.seek_bar);
-        items = Item.listFromJson(getIntent().getStringExtra("items"));
+        String itemsJson = getIntent().getStringExtra("items");
+        items = itemsJson != null ? Item.listFromJson(itemsJson) : Play.lastItems();
+        if (items == null) items = new java.util.ArrayList<Item>();
         pos = getIntent().getIntExtra("pos", 0);
         resumeMs = getIntent().getIntExtra("resume", 0);
         String profName = getIntent().getStringExtra("profile");

@@ -4,6 +4,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 // One playable entry from the user's own provider. No bundled content.
 public class Item {
@@ -19,18 +20,28 @@ public class Item {
     public Item(String name, String group, String type, String url, String desc) {
         this.name = name; this.group = group; this.type = type; this.url = url; this.desc = desc;
     }
-    public String key() { return name + "\n" + url; }
+    // Length-prefixed so a name/url boundary can never collide (a plain
+    // name + separator + url key conflates ("a\nb","c") with ("a","b\nc"),
+    // and a null name with the literal name "null").
+    public String key() {
+        String n = name == null ? "" : name;
+        String u = url == null ? "" : url;
+        return n.length() + ":" + n + u;
+    }
     public boolean isLive() { return "LIVE".equals(type); }
 
     public String initials() {
         String n = name == null ? "" : name;
-        String[] p = n.replaceAll("[^A-Za-z0-9 ]", "").trim().split("\\s+");
+        // Punctuation is a word break, not deleted: "Spider-Man" -> "SM",
+        // not "SP". Case mapping uses ROOT so a Turkish locale cannot
+        // turn "i" into a dotted capital.
+        String[] p = n.replaceAll("[^A-Za-z0-9]+", " ").trim().split("\\s+");
         if (p.length == 0 || p[0].length() == 0) return "?";
-        if (p.length == 1) return p[0].substring(0, Math.min(2, p[0].length())).toUpperCase();
-        return ("" + p[0].charAt(0) + p[1].charAt(0)).toUpperCase();
+        if (p.length == 1) return p[0].substring(0, Math.min(2, p[0].length())).toUpperCase(Locale.ROOT);
+        return ("" + p[0].charAt(0) + p[1].charAt(0)).toUpperCase(Locale.ROOT);
     }
     public int color() {
-        String g = group == null ? "" : group.toLowerCase();
+        String g = group == null ? "" : group.toLowerCase(Locale.ROOT);
         if (g.contains("news")) return 0xFF2563EB;
         if (g.contains("sport")) return 0xFF16A34A;
         if (g.contains("movie")) return 0xFFE50914;

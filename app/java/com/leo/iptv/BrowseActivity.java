@@ -254,7 +254,11 @@ public class BrowseActivity extends Activity {
         if (r.kind == ROW_HEADER) return;
         if (r.kind == ROW_NAV) {
             if ("HOME".equals(r.navMode)) {
-                startActivity(new Intent(this, HomeActivity.class));
+                // Reuse the existing Home instead of stacking a new one on
+                // every visit (finish() only removes this Browse).
+                Intent home = new Intent(this, HomeActivity.class);
+                home.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(home);
                 finish();
                 return;
             }
@@ -524,10 +528,12 @@ public class BrowseActivity extends Activity {
     private void buildExtraRows() {
         if ("FAV".equals(mode)) {
             favLabel.setVisibility(View.GONE);
-            ((LinearLayout) favRow.getParent()).setVisibility(View.GONE);
+            // Row parents are HorizontalScrollViews, not LinearLayouts:
+            // casting to LinearLayout throws ClassCastException here.
+            ((View) favRow.getParent()).setVisibility(View.GONE);
         } else {
             favLabel.setVisibility(View.VISIBLE);
-            ((LinearLayout) favRow.getParent()).setVisibility(View.VISIBLE);
+            ((View) favRow.getParent()).setVisibility(View.VISIBLE);
             List<Item> favs = new ArrayList<Item>();
             String q = currentQuery.toLowerCase();
             for (Item f : Prefs.favorites(this)) {
@@ -553,7 +559,7 @@ public class BrowseActivity extends Activity {
         for (Item it : shown) if (it.added > 0) dated.add(it);
         if (dated.isEmpty()) {
             recentLabel.setVisibility(View.GONE);
-            ((LinearLayout) recentRow.getParent()).setVisibility(View.GONE);
+            ((View) recentRow.getParent()).setVisibility(View.GONE);
         } else {
             Collections.sort(dated, new Comparator<Item>() {
                 public int compare(Item a, Item b) {
@@ -561,7 +567,7 @@ public class BrowseActivity extends Activity {
                 }
             });
             recentLabel.setVisibility(View.VISIBLE);
-            ((LinearLayout) recentRow.getParent()).setVisibility(View.VISIBLE);
+            ((View) recentRow.getParent()).setVisibility(View.VISIBLE);
             recentRow.removeAllViews();
             int n = Math.min(RECENT_MAX, dated.size());
             for (int i = 0; i < n; i++) {
@@ -604,11 +610,11 @@ public class BrowseActivity extends Activity {
         cwRow.removeAllViews();
         if (cw.isEmpty()) {
             cwLabel.setVisibility(View.GONE);
-            ((LinearLayout) cwRow.getParent()).setVisibility(View.GONE);
+            ((View) cwRow.getParent()).setVisibility(View.GONE);
             return;
         }
         cwLabel.setVisibility(View.VISIBLE);
-        ((LinearLayout) cwRow.getParent()).setVisibility(View.VISIBLE);
+        ((View) cwRow.getParent()).setVisibility(View.VISIBLE);
         int n = Math.min(CW_MAX, cw.size());
         for (int i = 0; i < n; i++) {
             final ProgressStore.Entry e = cw.get(i);

@@ -336,3 +336,169 @@ afterwards. No keystore ever entered the tree.
 - Unchanged: `Ui.java`, `Play.java`, `SettingsActivity.java`,
   `AndroidManifest.xml`, every file under `app/res/`, `README.md`,
   `build-apk.sh`, `.gitignore`, and `LeoIPTV-main (1).zip` (see F7).
+
+---
+
+# Second pass (fresh eyes again) — 2026-12-15
+
+Scope: re-read the whole tree as new work on top of the first pass above
+(nothing from fixes 1–27 or F1–F20 was redone; see the found-not-fixed
+additions at the end of this section). No redesign, no new features, no
+layout/content changes. Removals: none. No git operations, no emulator,
+no credentials or keystores in the tree.
+
+## Fixes applied (smallest correct change each)
+
+- **S1. Home and Browse crashed building any row: `(LinearLayout)
+  row.getParent()` on a `HorizontalScrollView` parent.** Every row
+  LinearLayout (`h_cw_row`, `h_fav_row`, `h_recent_row`, `b_cw_row`,
+  `b_fav_row`, `b_recent_row`) sits inside a `HorizontalScrollView` in
+  the layouts, so the 12 casts in `HomeActivity.buildRows`/
+  `fillRecentRow` and `BrowseActivity.buildExtraRows`/
+  `buildContinueWatching` throw `ClassCastException` the first time any
+  row visibility is set — Home on its first `onResume`, Browse on its
+  first extra-rows build. The first pass was compile-verified only, so
+  this shipped unnoticed. Casts are now to `View`. [compile-verified]
+- **S2. Playing from a large list crashed `startActivity` with
+  `TransactionTooLargeException`.** `Play.playWithResume` serialized the
+  whole playlist (entire Browse category / Guide channel list / search
+  results) into the Intent's `items` extra; a few thousand items pass
+  the ~1 MB binder transaction limit. The playlist now goes to
+  `PlayerActivity` in memory (`Play.lastItems`, a defensive copy; the
+  `items` extra is still honoured when present). If the process is
+  killed while the player is open and Android recreates it from the
+  Intent alone, the copy is gone and the player finishes instead of
+  crashing. [compile-verified]
+- **S3. Home hero kept a stale Play label after returning from the
+  player.** `buildRows` only set the hero when `heroItem == null`, so
+  the Browse fix 20 case (`onResume` rebuild) never refreshed Home's
+  Resume label. The retained hero is now refreshed with fresh progress.
+  [compile-verified]
+- **S4. Home background fetch could save under the wrong profile.**
+  `fetchKind`'s callback read the `profile` field for the cache key;
+  `onResume` re-reads `Prefs.current()` into that field, so a profile
+  change between fetch and callback would cache one provider's items
+  under another's key. The callback now uses a snapshot taken at fetch
+  time. [compile-verified]
+- **S5. Sidebar HOME stacked a new HomeActivity on every visit.**
+  Browse finished itself but left each previous Home underneath, so
+  repeated Home→Browse→Home cycles accumulated stale Home instances
+  and BACK walked through them. The HOME intent now carries
+  `FLAG_ACTIVITY_CLEAR_TOP | FLAG_ACTIVITY_SINGLE_TOP`, reusing the
+  existing Home. [compile-verified]
+- **S6. `Item.key()` collided across the name/url boundary.**
+  `name + "\n" + url` conflates `("a\nb", "c")` with `("a", "b\nc")`
+  (provider names can contain newlines) and a null name with the
+  literal name `"null"`, merging distinct favorites/progress entries.
+  Keys are now length-prefixed (`n.length() + ":" + n + u`, nulls as
+  empty). Keys are never persisted — they are recomputed from the
+  stored Items — so existing favorites/progress keep matching.
+  [pinned by test]
+- **S7. `Item.initials()` glued hyphenated words together.**
+  Non-alphanumerics were deleted, so "Spider-Man" showed "SP" and
+  "BBC-One" showed "BB". Punctuation runs are now a word break
+  (space), giving "SM" / "BO". [pinned by test]
+- **S8. `Item` case mapping depended on the device locale.**
+  `toLowerCase()`/`toUpperCase()` without a locale break in Turkish
+  (`KIDS` did not match `kid` for the colour; `istanbul` upper-cased
+  with a dotted İ). Both now use `Locale.ROOT`. [pinned by test]
+- **S9. M3U display names containing commas were truncated.**
+  The name fallback used `lastIndexOf(',')`, so
+  `#EXTINF:-1 group-title="News, World",BBC One, HD` produced the name
+  `"HD"`. The separator is now the first comma outside quotes
+  (quote-aware scan, `lastIndexOf` kept only as the unbalanced-quote
+  fallback). [pinned by test]
+- **S10. `DataCache.safe()` sanitization collisions.**
+  `"a/b"` and `"a b"` both sanitize to `"a_b"`, the same cache filename
+  as a profile literally named `a_b` — shared cache files and
+  cross-profile `clearProfile` deletes. A name changed by sanitizing
+  now keeps a hash of the original (`a_b-<hex>`); clean names are
+  unchanged, so existing profile/category/M3U filenames survive.
+  Item keys contain `|`, so item cache filenames change once and
+  refetch. [pinned by test]
+
+## Tests (exact)
+
+- Baseline before any second-pass edit: **53 pass, 0 fail, exit 0**
+  (re-run this session).
+- Added 14 pins to `tests/LeoTests.java` (S6: 3, S7: 2, S8: 2, S9: 3,
+  S10: 4). Pre-fix run: **56 pass, 11 fail** — authentic failures for
+  key format/collision/null, hyphen initials (2), both Turkish-locale
+  checks, comma-in-name, and three of the four `safe` collision checks
+  (the comma *count/group* and clean-name checks already passed).
+- One first-pass expectation encoded the old defective format
+  (the old key expectation); updated to the new pinned format "1:nu"
+  (the same value the new length-prefix pin asserts). No other
+  first-pass expectation changed.
+- Post-fix run: **67 pass, 0 fail, exit 0** (`RESULT pass=67 fail=0`).
+- Still not pinnable on this harness (documented, not faked): Android
+  runtime behaviour (S1–S5 are compile-verified only), org.json
+  round-trips and base64 EPG decode (android.jar stubs throw).
+
+## Build verification (exact)
+
+`./build-apk.sh` unmodified, via the same temporary toolchain symlinks
+outside the repo as the first pass (`../jdk`, `../sdk`,
+`../debug.keystore` → `~/jdks/jdk17`, `~/Android/Sdk`,
+`~/.android/debug.keystore`), removed afterwards with `build/`:
+
+- Attempt 1: **exit 0, BUILD OK**. `build/out/LeoIPTV-v3.0.apk`,
+  96,423 bytes, `versionCode='6' versionName='3.0'`, minSdk 24 /
+  targetSdk 34, zipalign OK, apksigner verify OK (debug certificate).
+  Same known javac deprecated-API note. No `.apk`, keystore, or `build/`
+  remains in the tree (verified by find: 0 matches).
+
+## Found-not-fixed (second pass additions; F1–F20 above stand)
+
+- **G1. Browse Refresh inside a category never refreshes the category
+  list.** `refreshCurrent` refetches categories only when "All
+  categories" is selected; in another category it refetches items only,
+  so a provider-side category rename/addition stays invisible until the
+  user switches to All. Wiring a combined refresh (preserving the
+  selected category, handling its deletion) is a behaviour decision.
+- **G2. Player never resumes playback after pause.** There is no
+  `onResume` in `PlayerActivity`; leaving (Home key, overlay) and
+  returning leaves the video paused until Play/OK is pressed. Whether
+  auto-resume is wanted is a product choice.
+- **G3. M3U Recently Added can never appear.** `PlaylistParser` never
+  sets `added`, and Home's M3U recently-added branch only reads the
+  cache without fetching. Consistent with the documented "M3U entries
+  usually have no date" design; noted, not changed.
+- **G4. `safe()` residual collisions (after S10).** A profile literally
+  named like another's sanitized-plus-hash form (e.g. `a_b-<hash of
+  "a/b">`) would still collide, as would a true hashCode collision.
+  Contrived; fixing means a filename-scheme change with full cache
+  invalidation.
+- **G5. `Ui.bindClock` never restarts after detach.** The tick is
+  removed in `onViewDetachedFromWindow` and `onViewAttachedToWindow`
+  is a no-op, so a detached-then-reattached clock view freezes. In
+  practice the views live for their Activity's lifetime; left.
+
+## Unverified plainly
+
+- S1–S5 are verified by full APK compilation and code/layout
+  inspection only. No emulator or device was started (brief forbids
+  it), so the cast fix (parents confirmed `HorizontalScrollView` in
+  both layouts), the in-memory playlist handoff (zap over a multi-
+  thousand-item category), Home hero refresh, and the CLEAR_TOP stack
+  behaviour are unproven at runtime.
+- S6's "keys are never persisted" claim is from inspection: favorites,
+  recent, progress, and caches all store Items and recompute `key()`
+  at runtime. No device upgrade migration was exercised.
+- Nothing network-facing was exercised; tests remain offline.
+
+## Files changed (second pass)
+
+- `app/java/com/leo/iptv/HomeActivity.java` (S1, S3, S4)
+- `app/java/com/leo/iptv/BrowseActivity.java` (S1, S5)
+- `app/java/com/leo/iptv/Play.java`, `PlayerActivity.java` (S2)
+- `app/java/com/leo/iptv/Item.java` (S6, S7, S8)
+- `app/java/com/leo/iptv/PlaylistParser.java` (S9)
+- `app/java/com/leo/iptv/DataCache.java` (S10)
+- `tests/LeoTests.java` (+14 pins; 1 first-pass expectation updated)
+- This file (second-pass section appended).
+- Unchanged this pass: `Api.java`, `Profile.java`, `ProgressStore.java`,
+  `Prefs.java`, `LogoCache.java`, `Cards.java`, `Ui.java`,
+  `LoginActivity.java`, `GuideActivity.java`, `SearchActivity.java`,
+  `SettingsActivity.java`, `AndroidManifest.xml`, all of `app/res/`,
+  `README.md`, `build-apk.sh`, `.gitignore`, `LeoIPTV-main (1).zip`.

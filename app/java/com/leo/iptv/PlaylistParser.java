@@ -18,6 +18,19 @@ public class PlaylistParser {
         int e = line.indexOf(quote, s);
         return e < 0 ? "" : line.substring(s, e);
     }
+    // The comma separating #EXTINF attributes from the display name is
+    // the first comma outside quotes. lastIndexOf would truncate a name
+    // that itself contains a comma ("BBC One, HD" -> "HD").
+    private static int separatorComma(String line) {
+        boolean inD = false, inS = false;
+        for (int i = 0; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (ch == '"' && !inS) inD = !inD;
+            else if (ch == '\'' && !inD) inS = !inS;
+            else if (ch == ',' && !inD && !inS) return i;
+        }
+        return line.lastIndexOf(',');
+    }
     public static List<Item> parseM3U(String text) {
         List<Item> out = new ArrayList<Item>();
         if (text == null) return out;
@@ -29,7 +42,7 @@ public class PlaylistParser {
                 group = attr(line, "group-title");
                 logo = attr(line, "tvg-logo");
                 if (name.length() == 0) {
-                    int c = line.lastIndexOf(',');
+                    int c = separatorComma(line);
                     if (c >= 0 && c + 1 < line.length()) name = line.substring(c + 1).trim();
                 }
                 if (name.length() == 0) name = "Unnamed channel";
