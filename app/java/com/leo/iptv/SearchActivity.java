@@ -60,11 +60,14 @@ public class SearchActivity extends Activity {
     private void loadKind(final String kind) {
         Api.streams(profile, kind, null, new Api.Cb<List<Item>>() {
             public void done(final List<Item> items, final String err) {
-                all.addAll(items);
-                if ("LIVE".equals(kind)) loadKind("MOVIE");
-                else if ("MOVIE".equals(kind)) loadKind("SERIES");
-                else runOnUiThread(new Runnable() { public void run() {
-                    statusView.setText("Type a name and search (" + all.size() + " items loaded).");
+                // `all` is read on the UI thread: mutate it there, and
+                // surface a failure instead of silently loading nothing.
+                runOnUiThread(new Runnable() { public void run() {
+                    if (err != null) { statusView.setText(err); return; }
+                    all.addAll(items);
+                    if ("LIVE".equals(kind)) loadKind("MOVIE");
+                    else if ("MOVIE".equals(kind)) loadKind("SERIES");
+                    else statusView.setText("Type a name and search (" + all.size() + " items loaded).");
                 }});
             }
         });

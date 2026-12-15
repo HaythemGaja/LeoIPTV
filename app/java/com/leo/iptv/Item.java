@@ -23,13 +23,14 @@ public class Item {
     public boolean isLive() { return "LIVE".equals(type); }
 
     public String initials() {
-        String[] p = name.replaceAll("[^A-Za-z0-9 ]", "").trim().split("\\s+");
+        String n = name == null ? "" : name;
+        String[] p = n.replaceAll("[^A-Za-z0-9 ]", "").trim().split("\\s+");
         if (p.length == 0 || p[0].length() == 0) return "?";
         if (p.length == 1) return p[0].substring(0, Math.min(2, p[0].length())).toUpperCase();
         return ("" + p[0].charAt(0) + p[1].charAt(0)).toUpperCase();
     }
     public int color() {
-        String g = group.toLowerCase();
+        String g = group == null ? "" : group.toLowerCase();
         if (g.contains("news")) return 0xFF2563EB;
         if (g.contains("sport")) return 0xFF16A34A;
         if (g.contains("movie")) return 0xFFE50914;
@@ -72,7 +73,8 @@ public class Item {
             for (int i = 0; i < ep.length(); i++) {
                 JSONObject eo = ep.optJSONObject(i);
                 if (eo != null) {
-                    Item e = new Item(eo.optString("name"), it.group, "SERIES", eo.optString("url"), "");
+                    Item e = new Item(eo.optString("name"), eo.optString("group", it.group),
+                            eo.optString("type", "SERIES"), eo.optString("url"), "");
                     e.id = eo.optString("id", "");
                     it.episodes.add(e);
                 }
@@ -90,7 +92,11 @@ public class Item {
         if (s == null || s.length() == 0) return out;
         try {
             JSONArray a = new JSONArray(s);
-            for (int i = 0; i < a.length(); i++) out.add(fromJson(a.getJSONObject(i)));
+            // Skip a single corrupt entry instead of losing the whole list.
+            for (int i = 0; i < a.length(); i++) {
+                try { out.add(fromJson(a.getJSONObject(i))); }
+                catch (Exception ignored) {}
+            }
         } catch (Exception ignored) {}
         return out;
     }

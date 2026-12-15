@@ -7,11 +7,15 @@ import java.util.List;
 // for movies/series, the type. tvg-logo drives the logo.
 public class PlaylistParser {
     private static String attr(String line, String key) {
-        String needle = key + "=\"";
+        // Double-quoted first (the usual M3U form), then single-quoted.
+        String v = attrQ(line, key + "=\"", '"');
+        return v.length() > 0 ? v : attrQ(line, key + "='", '\'');
+    }
+    private static String attrQ(String line, String needle, char quote) {
         int i = line.indexOf(needle);
         if (i < 0) return "";
         int s = i + needle.length();
-        int e = line.indexOf('"', s);
+        int e = line.indexOf(quote, s);
         return e < 0 ? "" : line.substring(s, e);
     }
     public static List<Item> parseM3U(String text) {
@@ -30,7 +34,11 @@ public class PlaylistParser {
                 }
                 if (name.length() == 0) name = "Unnamed channel";
                 if (group.length() == 0) group = "General";
-            } else if (line.startsWith("http")) {
+            } else if (!line.startsWith("#") && line.contains("://")) {
+                // Any URL-scheme line (http/https/rtmp/...), not only http.
+                // A bare URL with no preceding #EXTINF still gets defaults.
+                if (name.length() == 0) name = "Unnamed channel";
+                if (group.length() == 0) group = "General";
                 String type = "LIVE";
                 String gl = group.toLowerCase();
                 if (gl.contains("movie") || gl.contains("film") || gl.contains("vod")) type = "MOVIE";

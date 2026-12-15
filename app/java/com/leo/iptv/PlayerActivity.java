@@ -78,8 +78,8 @@ public class PlayerActivity extends Activity {
             ProgressStore.save(this, it, posMs, dur, profile != null ? profile.name : "");
     }
     private static String fmt(int ms) {
-        int s = ms / 1000;
-        return String.format("%d:%02d", s / 60, s % 60);
+        // Same h:mm:ss / m:ss shape as ProgressStore.fmtTime.
+        return ProgressStore.fmtTime(ms);
     }
     private Item current() {
         if (items == null || items.isEmpty() || pos < 0 || pos >= items.size()) return null;
@@ -178,6 +178,7 @@ public class PlayerActivity extends Activity {
         });
         retryBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                saveProgress();
                 playCurrent();
                 playBtn.requestFocus();
             }
@@ -242,11 +243,15 @@ public class PlayerActivity extends Activity {
         if (it == null || it.isLive()) return;
         try {
             int p = video.getCurrentPosition() + deltaMs;
+            int dur = video.getDuration();
+            if (dur > 0) p = Math.min(p, dur);
             video.seekTo(Math.max(0, p));
         } catch (Exception ignored) {}
     }
     private void playCurrent() {
-        saveProgress();
+        // Callers save progress first (see the zap/retry paths): saving
+        // here would write the old stream's position onto the new item,
+        // because pos already points at the new item when this runs.
         final Item it = current();
         if (it == null) { finish(); return; }
         prepared = false;
@@ -319,6 +324,7 @@ public class PlayerActivity extends Activity {
             int code = e.getKeyCode();
             if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) {
                 if (items != null && items.size() > 1) {
+                    saveProgress();
                     pos = code == KeyEvent.KEYCODE_DPAD_UP
                             ? (pos - 1 + items.size()) % items.size()
                             : (pos + 1) % items.size();

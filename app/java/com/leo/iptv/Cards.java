@@ -51,7 +51,11 @@ public class Cards {
         TextView tile = (TextView) v.findViewById(R.id.tile);
         ImageView logo = (ImageView) v.findViewById(R.id.logo);
         if (it.logo != null && it.logo.length() > 0) {
-            tile.setVisibility(View.GONE);
+            // Keep the initials tile behind the logo: if the download
+            // fails, the card shows initials instead of a blank poster.
+            tile.setText(it.initials());
+            tile.setBackgroundColor(it.color());
+            tile.setVisibility(View.VISIBLE);
             logo.setVisibility(View.VISIBLE);
             if (it.isLive()) {
                 logo.setScaleType(ImageView.ScaleType.FIT_CENTER);

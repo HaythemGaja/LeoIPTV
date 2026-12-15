@@ -25,6 +25,7 @@ public class GuideActivity extends Activity {
     private List<String> nextLines = new ArrayList<String>();
     private List<Item> allM3u = new ArrayList<Item>();
     private BaseAdapter adapter;
+    private volatile int chanGen = 0;
 
     public void onCreate(Bundle b) {
         super.onCreate(b);
@@ -100,9 +101,11 @@ public class GuideActivity extends Activity {
     }
     private void loadChannels(String catId) {
         statusView.setText("Loading channels…");
+        final int myGen = ++chanGen;
         Api.streams(profile, "LIVE", catId, new Api.Cb<List<Item>>() {
             public void done(final List<Item> items, final String err) {
                 runOnUiThread(new Runnable() { public void run() {
+                    if (myGen != chanGen) return;
                     if (err != null) { statusView.setText(err); return; }
                     setChannels(items);
                 }});

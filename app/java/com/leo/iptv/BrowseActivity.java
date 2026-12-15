@@ -58,6 +58,10 @@ public class BrowseActivity extends Activity {
     private boolean m3uFromCache = false;
     private int rowStart = 0;
     private int selPos = 0;
+    // Generation counters: a slow provider response for a previously
+    // tapped category must not overwrite (or be cached under) the
+    // category chosen afterwards.
+    private volatile int catGen = 0, itemGen = 0;
     private Item heroItem;
 
     private static final int ROW_NAV = 0, ROW_HEADER = 1, ROW_CAT = 2;
@@ -143,10 +147,19 @@ public class BrowseActivity extends Activity {
     }
     protected void onResume() {
         super.onResume();
-        if ("FAV".equals(mode) && profile != null) {
+        if (profile == null) return;
+        if ("FAV".equals(mode)) {
             baseItems = Prefs.favorites(this);
             finishLoad(false);
+            return;
         }
+        // Back from the player: pick up new resume points in the extra
+        // rows and the hero Play/Resume label (main row is left alone).
+        progressMap.clear();
+        for (ProgressStore.Entry e : ProgressStore.load(this))
+            progressMap.put(e.item.key(), e);
+        buildExtraRows();
+        if (heroItem != null) updateHero(heroItem);
     }
 
     // ---- Sidebar ----
@@ -204,7 +217,7 @@ public class BrowseActivity extends Activity {
                     else if ("FAV".equals(r.navMode)) { tile.setText("★"); tile.setBackgroundColor(0xFFFFC107); }
                     else { tile.setText("G"); tile.setBackgroundColor(0xFF7C3AED); }
                 } else {
-                    Item tmp = new Item("", r.label, "LIVE", "", "");
+                    Item tmp = new Item(r.label, r.label, "LIVE", "", "");
                     tile.setText(tmp.initials());
                     tile.setBackgroundColor(tmp.color());
                 }
@@ -273,9 +286,11 @@ public class BrowseActivity extends Activity {
             loadItems(false);
             return;
         }
+        final int myGen = ++catGen;
         Api.categories(profile, mode, new Api.Cb<List<Api.Cat>>() {
             public void done(final List<Api.Cat> cs, final String err) {
                 runOnUiThread(new Runnable() { public void run() {
+                    if (myGen != catGen) return;
                     if (err != null) { statusView.setText(err); return; }
                     cats = cs;
                     DataCache.saveCats(BrowseActivity.this, profile.name, mode, cs);
@@ -295,9 +310,11 @@ public class BrowseActivity extends Activity {
             loadItems(false);
             return;
         }
+        final int myGen = ++catGen;
         Api.loadM3u(profile.m3uUrl, new Api.Cb<List<Item>>() {
             public void done(final List<Item> items, final String err) {
                 runOnUiThread(new Runnable() { public void run() {
+                    if (myGen != catGen) return;
                     if (err != null) { statusView.setText(err); return; }
                     m3uFromCache = false;
                     allM3u = items;
@@ -319,6 +336,7 @@ public class BrowseActivity extends Activity {
         catNames = groups;
     }
     private void loadItems(final boolean forceRefresh) {
+        final int myGen = ++itemGen;
         statusView.setText(forceRefresh ? "Refreshing…" : "Loading…");
         if (!profile.isXtream()) {
             List<Item> out = new ArrayList<Item>();
@@ -339,12 +357,14 @@ public class BrowseActivity extends Activity {
                 return;
             }
         }
+        final String reqCatKey = catKey();
         Api.streams(profile, mode, currentCatId, new Api.Cb<List<Item>>() {
             public void done(final List<Item> items, final String err) {
                 runOnUiThread(new Runnable() { public void run() {
+                    if (myGen != itemGen) return;
                     if (err != null) { statusView.setText(err); return; }
                     baseItems = items;
-                    DataCache.saveItems(BrowseActivity.this, profile.name, mode, catKey(), items);
+                    DataCache.saveItems(BrowseActivity.this, profile.name, mode, reqCatKey, items);
                     finishLoad(false);
                 }});
             }
@@ -352,15 +372,22 @@ public class BrowseActivity extends Activity {
     }
     private void finishLoad(boolean fromCache) {
         lastFromCache = fromCache;
+        // Reload resume points here, not in applyFilter: applyFilter runs
+        // on every search keystroke and must not hit the disk each time.
+        progressMap.clear();
+        for (ProgressStore.Entry e : ProgressStore.load(this))
+            progressMap.put(e.item.key(), e);
         applyFilter(currentQuery, true);
     }
     private void refreshCurrent() {
         if ("FAV".equals(mode)) return;
         statusView.setText("Refreshing…");
         if (!profile.isXtream()) {
+            final int myGen = ++catGen;
             Api.loadM3u(profile.m3uUrl, new Api.Cb<List<Item>>() {
                 public void done(final List<Item> items, final String err) {
                     runOnUiThread(new Runnable() { public void run() {
+                        if (myGen != catGen) return;
                         if (err != null) { statusView.setText(err); return; }
                         m3uFromCache = false;
                         allM3u = items;
@@ -374,9 +401,11 @@ public class BrowseActivity extends Activity {
             return;
         }
         if (currentCatId == null) {
+            final int myGen = ++catGen;
             Api.categories(profile, mode, new Api.Cb<List<Api.Cat>>() {
                 public void done(final List<Api.Cat> cs, final String err) {
                     runOnUiThread(new Runnable() { public void run() {
+                        if (myGen != catGen) return;
                         if (err != null) { statusView.setText(err); return; }
                         cats = cs;
                         DataCache.saveCats(BrowseActivity.this, profile.name, mode, cs);
@@ -417,9 +446,6 @@ public class BrowseActivity extends Activity {
     }
     private void applyFilter(String query, boolean takeFocus) {
         currentQuery = query == null ? "" : query;
-        progressMap.clear();
-        for (ProgressStore.Entry e : ProgressStore.load(this))
-            progressMap.put(e.item.key(), e);
         shown.clear();
         if (currentQuery.length() == 0) {
             shown.addAll(baseItems);
@@ -455,8 +481,7 @@ public class BrowseActivity extends Activity {
             View card = Cards.build(this, it, profile, progressMap.get(it.key()),
                     new Cards.Listener() {
                         public void onFocus(Item f) {
-                            int p = indexInShown(f);
-                            if (p >= 0) selPos = p;
+                            selPos = pos;
                             updateHero(f);
                         }
                         public void onClick(Item f) { onItemActivated(f, pos); }
@@ -665,7 +690,11 @@ public class BrowseActivity extends Activity {
 
     // ---- Activation ----
     private void onItemActivated(final Item it, int pos) {
-        if (it.isLive() || "FAV".equals(mode)) {
+        // An Xtream series favorite has no stream URL until its episodes
+        // are loaded, so it must take the series flow even in FAV mode
+        // instead of launching the player with an empty URL.
+        boolean xtreamSeries = "SERIES".equals(it.type) && profile.isXtream();
+        if (!xtreamSeries && (it.isLive() || "FAV".equals(mode))) {
             if (!it.isLive()) {
                 ProgressStore.Entry e = progressMap.get(it.key());
                 if (e != null && e.duration > 0) {
@@ -753,6 +782,8 @@ public class BrowseActivity extends Activity {
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int w) {
                                 Prefs.toggleFav(BrowseActivity.this, it);
+                                updateFavBtn();
+                                buildExtraRows();
                             }
                         })
                 .setNegativeButton("Close", null).show();

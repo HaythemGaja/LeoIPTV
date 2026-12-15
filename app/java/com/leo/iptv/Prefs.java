@@ -27,6 +27,11 @@ public class Prefs {
             if (ps.get(i).name.equals(name)) ps.remove(i);
         saveProfiles(c, ps);
         if (name.equals(currentName(c))) sp(c).edit().remove("current").apply();
+        // Cached provider data (contains credential-bearing stream URLs)
+        // and resume entries for this profile must not outlive the login,
+        // whichever screen performed the delete.
+        DataCache.clearProfile(c, name);
+        ProgressStore.clearProfile(c, name);
     }
     public static String currentName(Context c) { return sp(c).getString("current", ""); }
     public static void setCurrent(Context c, String name) {

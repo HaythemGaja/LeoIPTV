@@ -34,6 +34,10 @@ public class HomeActivity extends Activity {
     private LinearLayout cwRow, recentRow, favRow;
     private android.widget.Button playBtn, favBtn;
     private Item heroItem;
+    // One background fetch attempt per kind per resume, so a failing
+    // provider is not retried in an endless loop (fetch -> loadRecentRow
+    // -> fetch ...). Reset in onResume.
+    private boolean recentTriedMovie = false, recentTriedSeries = false;
     private final Map<String, ProgressStore.Entry> progressMap = new HashMap<String, ProgressStore.Entry>();
 
     private static class NavRow { String label, tile; int color; }
@@ -143,6 +147,8 @@ public class HomeActivity extends Activity {
         for (ProgressStore.Entry e : ProgressStore.load(this))
             progressMap.put(e.item.key(), e);
         buildRows();
+        recentTriedMovie = false;
+        recentTriedSeries = false;
         loadRecentRow();
     }
 
@@ -224,11 +230,12 @@ public class HomeActivity extends Activity {
             fillRecentRow(dated);
             if (movies != null && series != null) return;
         }
-        // Fetch what is missing, once, in the background.
-        if (movies == null) fetchKind("MOVIE");
-        if (series == null) fetchKind("SERIES");
+        // Fetch what is missing, once per resume, in the background.
+        if (movies == null && !recentTriedMovie) fetchKind("MOVIE");
+        if (series == null && !recentTriedSeries) fetchKind("SERIES");
     }
     private void fetchKind(final String kind) {
+        if ("MOVIE".equals(kind)) recentTriedMovie = true; else recentTriedSeries = true;
         Api.streams(profile, kind, null, new Api.Cb<List<Item>>() {
             public void done(final List<Item> items, final String err) {
                 if (err == null) DataCache.saveItems(HomeActivity.this, profile.name, kind, "all", items);

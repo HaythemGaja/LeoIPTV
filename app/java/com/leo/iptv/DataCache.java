@@ -15,10 +15,12 @@ import java.util.List;
 // Prefs keys (profiles, current, favorites, recent). A corrupt cache entry
 // is treated as "no cache", so the caller fetches from the provider.
 public class DataCache {
-    private static String safe(String s) {
+    static String safe(String s) {
         if (s == null) return "";
         String t = s.replaceAll("[^A-Za-z0-9._-]", "_");
-        if (t.length() > 60) t = t.substring(0, 60);
+        // Keep a hash of the full name past the truncation point, so two
+        // long profile names sharing a 60-char prefix do not collide.
+        if (t.length() > 60) t = t.substring(0, 51) + "-" + Integer.toHexString(s.hashCode());
         return t;
     }
     private static File dir(Context c) {

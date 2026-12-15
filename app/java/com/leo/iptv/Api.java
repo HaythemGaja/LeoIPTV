@@ -11,7 +11,6 @@ import java.net.URLEncoder;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -33,7 +32,8 @@ public class Api {
     public static final String USER_AGENT = "LeoIPTV/3.0";
 
     // Session cache for TV Guide now/next, so each channel is fetched once.
-    public static final Map<String, Epg> epgCache = new HashMap<String, Epg>();
+    // ConcurrentHashMap: written from background threads, read on the UI thread.
+    public static final Map<String, Epg> epgCache = new java.util.concurrent.ConcurrentHashMap<String, Epg>();
 
     public static String fetch(String urlStr) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
@@ -50,11 +50,26 @@ public class Api {
         return sb.toString();
     }
 
+    // Encode one URL path segment (Xtream user/pass/id/ext in stream URLs).
+    // URLEncoder is for query strings (space = '+'); in a path '+' is a
+    // literal plus, so spaces must be %20.
+    static String encPath(String s) {
+        if (s == null) return "";
+        try { return URLEncoder.encode(s, "UTF-8").replace("+", "%20"); }
+        catch (Exception e) { return s; }
+    }
+    // Season order: numeric when both sides parse as ints ("2" < "10"),
+    // otherwise plain string order.
+    static int compareSeason(String a, String b) {
+        try { return Integer.compare(Integer.parseInt(a.trim()), Integer.parseInt(b.trim())); }
+        catch (Exception e) { return a.compareTo(b); }
+    }
     public static String normalizeHost(String h) {
         if (h == null) return "";
         h = h.trim();
         while (h.endsWith("/")) h = h.substring(0, h.length() - 1);
-        if (h.length() > 0 && !h.startsWith("http://") && !h.startsWith("https://")) h = "http://" + h;
+        if (h.length() > 0 && !h.regionMatches(true, 0, "http://", 0, 7)
+                && !h.regionMatches(true, 0, "https://", 0, 8)) h = "http://" + h;
         return h;
     }
     public static String fmtExp(String exp) {
@@ -163,8 +178,8 @@ public class Api {
                     String name = o.optString("name", "Unnamed");
                     String ext = o.optString("container_extension", "mp4");
                     String url;
-                    if ("LIVE".equals(kind)) url = p.host + "/live/" + p.user + "/" + p.pass + "/" + sid + ".ts";
-                    else if ("MOVIE".equals(kind)) url = p.host + "/movie/" + p.user + "/" + p.pass + "/" + sid + "." + ext;
+                    if ("LIVE".equals(kind)) url = p.host + "/live/" + encPath(p.user) + "/" + encPath(p.pass) + "/" + encPath(sid) + ".ts";
+                    else if ("MOVIE".equals(kind)) url = p.host + "/movie/" + encPath(p.user) + "/" + encPath(p.pass) + "/" + encPath(sid) + "." + encPath(ext);
                     else url = "";
                     Item it = new Item(name, o.optString("category_name", ""), kind, url, "");
                     it.id = sid; it.catId = cid;
@@ -201,7 +216,9 @@ public class Api {
                     java.util.Iterator<String> seasons = eps.keys();
                     java.util.List<String> keys = new ArrayList<String>();
                     while (seasons.hasNext()) keys.add(seasons.next());
-                    java.util.Collections.sort(keys);
+                    java.util.Collections.sort(keys, new java.util.Comparator<String>() {
+                        public int compare(String a, String b) { return compareSeason(a, b); }
+                    });
                     for (String season : keys) {
                         JSONArray arr = eps.optJSONArray(season);
                         if (arr == null) continue;
@@ -215,7 +232,7 @@ public class Api {
                             if (title.length() == 0) title = "Episode " + ep.optString("episode_num", String.valueOf(i + 1));
                             Item e = new Item("S" + season + "E" + ep.optString("episode_num", String.valueOf(i + 1))
                                     + " — " + title, "", "SERIES",
-                                    p.host + "/series/" + p.user + "/" + p.pass + "/" + eid + "." + ext, "");
+                                    p.host + "/series/" + encPath(p.user) + "/" + encPath(p.pass) + "/" + encPath(eid) + "." + encPath(ext), "");
                             e.id = eid; e.ext = ext;
                             series.episodes.add(e);
                         }
@@ -252,7 +269,9 @@ public class Api {
                     }
                 }
             } catch (Exception ignored) {}
-            epgCache.put(key, epg);
+            // Do not cache an empty result: a transient failure would
+            // otherwise poison this channel's guide for the whole session.
+            if (epg.now.length() > 0 || epg.next.length() > 0) epgCache.put(key, epg);
             cb.done(epg, null);
         }});
     }

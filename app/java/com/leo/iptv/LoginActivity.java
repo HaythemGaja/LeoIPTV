@@ -46,10 +46,10 @@ public class LoginActivity extends Activity {
         });
         refreshSaved();
     }
-    protected void onResume() { super.onResume(); refreshSaved(); }
+    protected void onResume() { super.onResume(); if (savedList != null) refreshSaved(); }
 
     private void setStatus(final String s) {
-        runOnUiThread(new Runnable() { public void run() { status.setText(s); } });
+        runOnUiThread(new Runnable() { public void run() { if (status != null) status.setText(s); } });
     }
     private void saveXtream() {
         final String name = xName.getText().toString().trim();
@@ -145,5 +145,8 @@ public class LoginActivity extends Activity {
     }
     private void openHome() {
         startActivity(new Intent(this, HomeActivity.class));
+        // Leave the login screen off the back stack: BACK from Home must
+        // exit, not return to a login form for an already-saved profile.
+        finish();
     }
 }

@@ -38,7 +38,11 @@ public class Profile {
         if (s == null || s.length() == 0) return out;
         try {
             JSONArray a = new JSONArray(s);
-            for (int i = 0; i < a.length(); i++) out.add(fromJson(a.getJSONObject(i)));
+            // Skip a single corrupt entry instead of losing the whole list.
+            for (int i = 0; i < a.length(); i++) {
+                try { out.add(fromJson(a.getJSONObject(i))); }
+                catch (Exception ignored) {}
+            }
         } catch (Exception ignored) {}
         return out;
     }

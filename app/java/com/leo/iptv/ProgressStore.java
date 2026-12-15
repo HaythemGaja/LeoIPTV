@@ -33,11 +33,7 @@ public class ProgressStore {
             this.item = item; this.position = position; this.duration = duration;
             this.updated = updated; this.profile = profile == null ? "" : profile;
         }
-        public int pct() {
-            if (duration <= 0) return 0;
-            int p = position * 100 / duration;
-            return p < 0 ? 0 : (p > 100 ? 100 : p);
-        }
+        public int pct() { return pctOf(position, duration); }
         public JSONObject toJson() {
             try {
                 JSONObject o = new JSONObject();
@@ -57,6 +53,14 @@ public class ProgressStore {
             return new Entry(it, o.optInt("position", 0), o.optInt("duration", 0),
                     o.optLong("updated", 0), o.optString("profile", ""));
         }
+    }
+
+    // Percent watched, clamped 0..100. Long math: position*100 overflows
+    // int for positions past ~6 hours (21,474,836 ms).
+    static int pctOf(int position, int duration) {
+        if (duration <= 0) return 0;
+        long p = position * 100L / duration;
+        return p < 0 ? 0 : (p > 100 ? 100 : (int) p);
     }
 
     private static File file(Context c) { return new File(c.getFilesDir(), FILE); }
@@ -104,7 +108,7 @@ public class ProgressStore {
         for (int i = list.size() - 1; i >= 0; i--)
             if (list.get(i).item.key().equals(it.key())) list.remove(i);
         if (position < MIN_WATCH_MS) { saveAll(c, list); return; }
-        if (position * 100 / duration >= FINISHED_PCT) { saveAll(c, list); return; }
+        if (pctOf(position, duration) >= FINISHED_PCT) { saveAll(c, list); return; }
         list.add(0, new Entry(it, position, duration, System.currentTimeMillis(),
                 profile == null ? "" : profile));
         while (list.size() > MAX_ENTRIES) list.remove(list.size() - 1);
