@@ -502,3 +502,244 @@ outside the repo as the first pass (`../jdk`, `../sdk`,
   `LoginActivity.java`, `GuideActivity.java`, `SearchActivity.java`,
   `SettingsActivity.java`, `AndroidManifest.xml`, all of `app/res/`,
   `README.md`, `build-apk.sh`, `.gitignore`, `LeoIPTV-main (1).zip`.
+
+---
+
+# Third pass (targeted: buildability, README, security) — 2026-12-15
+
+Scope: only the three named themes, on top of passes 1–2 above (fixes
+1–27, S1–S10, F1–F20, G1–G5 not redone; F16/F19 revisited only where a
+pass-3 theme touches the same mechanism, noted below). Only defects a
+user on a clean checkout could actually hit were changed, each with
+evidence gathered before the fix. Removals: none. The duplicate zip
+tree was not deleted or merged (owner call, see below). No git
+operations, no emulator, no credentials or keystores in the tree.
+Verification builds ran in disposable copies under `/tmp`; this tree
+holds no build output.
+
+## Which source tree the build uses (duplicate-tree documentation)
+
+The build uses **this tree only**: `build-apk.sh` compiles
+`app/java/com/leo/iptv/*.java` (18 files) plus generated `R`/`BuildConfig`
+sources, links `app/res/` with `app/AndroidManifest.xml`, and never
+reads, extracts, or references `LeoIPTV-main (1).zip`.
+
+The zip (74,942 bytes on disk; 61 entries) is a complete, separate
+v2.3 source tree — its own `README.md`, `build-apk.sh`, and
+`.github/workflows/build-tv.yml` — that this build ignores. Hash
+comparison this pass (zip extracted to `/tmp`, read-only):
+
+- 36 paths exist in both snapshots; only 4 are byte-identical
+  (`.gitignore`, `app/res/values/strings.xml`, banner/icon PNGs).
+  The other 32 common paths all differ, including every shared Java
+  source, both manifests, both build scripts, and both READMEs.
+- Tree-only sources: `HomeActivity.java`, `Cards.java`, `Ui.java`,
+  `activity_home.xml`, 8 drawables under `app/res/drawable/`, plus
+  `tests/` and this file.
+- Zip-only sources: `DashboardActivity.java`, `Artwork.java`,
+  `HeldChannel.java`, `ReturnTicket.java`, `activity_dashboard.xml`,
+  `return_ticket.xml`, `values/styles.xml`, 15 drawables, and the
+  GitHub workflow. Its manifest launches `DashboardActivity` with
+  `@style/LeoTheme`; this tree launches `HomeActivity` (via Login)
+  with the platform material theme.
+- Both trees build `versionCode 6` (this tree `versionName 3.0`, zip
+  `2.3`), so sideloading one over the other with `adb install -r`
+  replaces the app despite the different feature sets.
+- The root `README.md` describes this tree (v3.0, Home hub); the
+  zip's README describes the zip tree (v2.3, Dashboard, Hold &
+  browse). Neither describes the other tree.
+
+Disposition unchanged from F7: the zip was left byte-for-byte as
+found. Owner: pick the canonical source; until then, treat this tree
+as what `./build-apk.sh` builds and the zip as an unbuilt archive.
+
+## Fixes applied (smallest correct change each)
+
+- **T1. Error text could display the user's own credentials.**
+  `Api.safeMsg` returned the raw exception message, and headless
+  parsers embed the full typed URL in it (`MalformedURLException:
+  "no protocol: <url>"`). A JVM probe using the exact `safeMsg` logic
+  leaked the secret in 4 of 9 malformed-URL cases, including the
+  reachable one: an M3U URL pasted without a scheme
+  (`cdn.example.com/list.m3u?token=…`) reaches
+  `validateM3u`/`loadM3u` unnormalized, and the message is shown in
+  the Login/Browse/Search/Guide status views. `safeMsg` now masks
+  bare `password=`/`username=`/`token=`/`api_key=`/`secret=`/`auth=`
+  assignments (case-insensitive) and drops query strings
+  (`?…` to whitespace), keeping host and path visible for debugging.
+  Plain messages (hostnames, `Server returned HTTP nnn`) are
+  unchanged. [pinned by test]
+- **T2. Credentials were eligible for platform backup extraction.**
+  The manifest omitted `android:allowBackup`, so the platform default
+  (backup permitted) applied to the `leo_iptv` SharedPreferences
+  (plaintext Xtream password and M3U URL in the profiles JSON) and
+  the `files/leo_cache/` JSON (stream URLs embed the password). On
+  TV boxes where legacy backup extraction works, anyone with
+  ADB/physical access could pull the logins. The application element
+  now sets `android:allowBackup="false"` explicitly, which disables
+  backup transport on every Android version regardless of default.
+  [pinned by test; confirmed in the built APK manifest]
+- **T3. A clean checkout built only with sibling toolchain layout.**
+  `build-apk.sh` hard-coded `../jdk`, `../sdk`, `../debug.keystore`
+  and ignored `JAVA_HOME`/`ANDROID_HOME` entirely. Evidence: a fresh
+  copy with `ANDROID_HOME`/`JAVA_HOME` set (standard setup) but no
+  siblings failed at the first step (`../sdk/build-tools/34.0.0/aapt2:
+  No such file or directory`); the same copy with README siblings
+  built. Discovery now prefers the sibling layout when present
+  (existing workflow unchanged), then `JAVA_HOME` / `ANDROID_HOME`
+  (or `ANDROID_SDK_ROOT`) / `javac` on `PATH`, then
+  `../debug.keystore`, `$LEO_DEBUG_KEYSTORE`, and
+  `~/.android/debug.keystore` (created via `keytool` like the other
+  tree only when none exists). Missing SDK/JDK/`zip` now fail fast
+  with a two-line instruction instead of a mid-build shell error.
+  [verified by execution, below]
+- **T4. A checkout under a path with spaces could not build.**
+  The javac source list went through an unquoted `@sources.txt`
+  argfile and the d8 class list through unquoted `$(find …)`, so a
+  repo path containing a space failed (`javac: invalid flag: /tmp/leo`
+  reproduced under `/tmp/leo space/`). Both lists are now built with
+  `find -print0` into arrays and passed quoted (`"${SOURCES[@]}"`,
+  `"${CLASSES[@]}"`); no other flag or step changed. [verified by
+  execution, below]
+- **T5. Signature verification failure was masked.**
+  `apksigner verify … || true` let the script print `BUILD OK` for
+  an APK whose signature did not verify (F16 mechanism, revisited
+  under the buildability theme). The `|| true` is removed; under
+  `set -e` a failed verification now aborts the build with the
+  apksigner error visible. All verification builds below pass the
+  unmasked verify. [verified by execution]
+- **T6. README build prerequisites were incomplete.**
+  The script shells out to the `zip` utility, which the README did
+  not list, and the README described only the sibling layout. The
+  Build section now lists `zip`, the Bash-on-Linux-or-WSL basis, and
+  the standard-location fallbacks (including keystore discovery and
+  `$LEO_DEBUG_KEYSTORE`) exactly as T3 implements them. Every other
+  README feature claim was checked against the code and is accurate
+  (sidebar entries, hero/favorite, MENU-key favorite, UP/DOWN zap,
+  ±30s/Pause controls, Now/Next EPG including on cards, Continue
+  Watching 90% rule, per-category cache + Refresh, category and
+  global search, 3–6 items-per-row, auto-login, delete confirmation,
+  focus zoom via `Cards`); no feature text changed.
+
+## Reviewed under the security theme; no change (evidence)
+
+- **Exported components are already minimal.** Only `LoginActivity`
+  (MAIN/LAUNCHER) is exported; the other six activities are
+  `exported="false"`; there are no services, receivers, providers, or
+  deep links, and the exported activity reads no extras. Built-APK
+  `aapt dump xmltree` confirms one `exported=true`, six `false`.
+  Pinned by test so a future manifest edit cannot silently widen it.
+- **No credential logging.** Zero `Log.*`/`printStackTrace` calls in
+  `app/java/` (grep). The only user-visible credential path was the
+  T1 error text; the player error UI already shows host only
+  (`hostOf`).
+- **Credential storage otherwise sound for this design.**
+  `MODE_PRIVATE` SharedPreferences; cache/progress files under
+  `getFilesDir()` (app-sandboxed); password field is
+  `inputType="textPassword"`; no TrustManager/HostnameVerifier
+  overrides (HTTPS keeps platform validation when the user enters
+  an `https://` host); profile deletion already clears cache and
+  progress (fix 11). Favorites/recent retention after delete stands
+  as documented in F1 (the Settings dialog discloses it); T1/T2 do
+  not reopen that product decision.
+- **Cleartext stands as F19.** `usesCleartextTraffic="true"` plus
+  `http://` default for bare hosts is required by http-only Xtream
+  panels (credentials travel in the URL by protocol design). A
+  network-security config cannot scope exceptions to hosts the user
+  types at runtime, and flipping the default scheme to https would
+  break working http logins — a worse user-visible failure. Users
+  with https-capable providers already keep `https://` verbatim.
+- **Test harness needed no buildability fix.** `tests/run-tests.sh`
+  already discovers JDK/SDK fallbacks and passes from a spaced path
+  (verified pre-fix: 67 pass under `/tmp/leo space/`).
+
+## Tests (exact)
+
+- Baseline before any pass-3 edit: **67 pass, 0 fail, exit 0**
+  (re-run this session).
+- Added 10 pins to `tests/LeoTests.java` (T1: 7 — token query,
+  Xtream username/password query, bare `password=`, uppercase
+  `PASSWORD=`, plain/hostname/HTTP-status unchanged; T2/exported:
+  3 — `allowBackup="false"` present, exactly one `exported="true"`,
+  at least six `exported="false"`). Pre-fix run: **72 pass, 5 fail**
+  — the four credential-leak pins and the `allowBackup` pin failed;
+  exported/plain-message pins already passed. (One compile error in
+  the new test code itself — reused catch-variable name — was fixed
+  in the test, not the app.)
+- Post-fix run: **77 pass, 0 fail, exit 0** (`RESULT pass=77 fail=0`).
+- JVM probe (throwaway, `/tmp`, not committed) with the pre-fix
+  `safeMsg` logic copied verbatim: secret leaked in 4 of 9
+  malformed-URL cases (no-scheme M3U token, unknown-protocol Xtream
+  query, space-in-scheme, bare `?password=`); bad-port/unknown-host
+  cases did not leak.
+
+## Build verification (exact; disposable copies under `/tmp`)
+
+Pre-fix (original script): standard-env copy without siblings
+**failed** (exit 2, `../sdk/.../aapt2: No such file or directory`);
+with README siblings **exit 0, BUILD OK**; spaced-path copy
+**failed** at javac (`invalid flag: /tmp/leo`).
+
+Post-fix (this tree's script, unchanged flags/output otherwise):
+
+- Standard env, no siblings (`ANDROID_HOME` + `JAVA_HOME` set):
+  **exit 0, BUILD OK**, APK 96,423 bytes, `versionCode='6'
+  versionName='3.0'`, minSdk 24 / targetSdk 34.
+- Siblings present, env unset: **exit 0, BUILD OK** (sibling
+  priority preserved).
+- Spaced path (`/tmp/leo space2/LeoIPTV`), standard env:
+  **exit 0, BUILD OK**.
+- No keystore anywhere (`LEO_DEBUG_KEYSTORE` pointing at a fresh
+  path): script created the standard debug keystore (2,666 bytes)
+  and **exit 0, BUILD OK**.
+- No SDK/JDK discoverable (env unset, no siblings): exits 1 with
+  `Android SDK … not found. Set ANDROID_HOME …` before any build step.
+- Built-APK `aapt dump xmltree` (standard-env build):
+  `android:allowBackup=0x0` present, `usesCleartextTraffic` still
+  true, exported flags as above, `debuggable` absent (false).
+  Unmasked `apksigner verify` + `zipalign -c` pass in every build.
+- Tree cleanliness: no `build/`, `*.apk`, or `*.keystore` under the
+  repo (verified by find); all builds above ran in `/tmp` copies.
+
+## Found-not-fixed (pass-3 additions; F1–F20/G1–G5 otherwise stand)
+
+- **Android exception-message parity is inferred, not observed.**
+  The T1 probe ran on OpenJDK; Android's libcore `java.net` messages
+  were not exercised (no emulator/device permitted). The redaction
+  is a no-op on messages without credentials, so the fix is safe
+  even where libcore wording differs, but on-device display of the
+  redacted error is unproven.
+- **`-source 8` on post-17 JDKs untested.** Only JDK 17 exists here;
+  the README pins Temurin 17 guidance. If a future JDK drops
+  source/target 8, the preflight cannot detect it.
+- **macOS build untested.** The script needs Bash + `zip` + SDK
+  tools (README now says Linux/WSL); array/`read -d` forms avoid
+  Bash-4-only `mapfile`, but no macOS run was performed here.
+- **Backup-default nuance.** T2 makes the setting explicit on all
+  versions; what the omitted default permitted varies by Android
+  release (legacy `adb backup` vs API 31+ extraction rules). The
+  manifest pin guards the explicit value, not platform behavior.
+
+## Unverified plainly
+
+- No emulator or device was started (brief forbids it): backup
+  extraction refusal, on-screen redacted errors, credential entry,
+  and playback paths are verified by JVM tests, APK inspection, and
+  code reading only. Nothing network-facing was exercised; tests
+  and probes are offline apart from the probe's local `.invalid`
+  DNS failure.
+- The zip tree was compared by file hash and manifest/README
+  reading only; its build was not run (out of scope, owner call).
+
+## Files changed (third pass)
+
+- `app/java/com/leo/iptv/Api.java` (T1: `safeMsg` redaction)
+- `app/AndroidManifest.xml` (T2: `allowBackup="false"`)
+- `build-apk.sh` (T3 discovery/preflight/keystore, T4 spaced-path
+  arrays, T5 unmasked verify)
+- `README.md` (T6 build prerequisites only)
+- `tests/LeoTests.java` (+10 pins; 67 → 77)
+- This file (third-pass section appended).
+- Unchanged this pass: every other Java source, all of `app/res/`,
+  `tests/run-tests.sh`, `.gitignore`, and `LeoIPTV-main (1).zip`
+  (read-only; see duplicate-tree documentation above).

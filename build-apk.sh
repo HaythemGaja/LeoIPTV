@@ -2,16 +2,44 @@
 # Build LeoIPTV-v3.0.apk (versionCode 6 / versionName 3.0) — manual aapt2/javac/d8, Java only
 set -e
 cd "$(dirname "$0")"
-export PATH="$PWD/../jdk/bin:$PATH"
+ROOT="$PWD"
 
-BT="$PWD/../sdk/build-tools/34.0.0"
-PLAT="$PWD/../sdk/platforms/android-34/android.jar"
-APP="$PWD/app"
-OUT="$PWD/build/out"
-KEYSTORE="$PWD/../debug.keystore"
+# Toolchain discovery: the sibling layout (../jdk, ../sdk, ../debug.keystore)
+# wins when present; otherwise fall back to the standard JAVA_HOME /
+# ANDROID_HOME / ~/.android locations (see README).
+JDK_DIR="$ROOT/../jdk"
+[ -d "$JDK_DIR/bin" ] || JDK_DIR="${JAVA_HOME:-}"
+if [ -n "$JDK_DIR" ]; then
+  export PATH="$JDK_DIR/bin:$PATH"
+  export JAVA_HOME="$JDK_DIR"
+fi
+SDK_DIR="$ROOT/../sdk"
+[ -d "$SDK_DIR/build-tools/34.0.0" ] || SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+
+BT="$SDK_DIR/build-tools/34.0.0"
+PLAT="$SDK_DIR/platforms/android-34/android.jar"
+APP="$ROOT/app"
+OUT="$ROOT/build/out"
+KEYSTORE="$ROOT/../debug.keystore"
+[ -f "$KEYSTORE" ] || KEYSTORE="${LEO_DEBUG_KEYSTORE:-$HOME/.android/debug.keystore}"
 APK_NAME="LeoIPTV-v3.0.apk"
 VER_CODE=6
 VER_NAME="3.0"
+
+if [ -z "$SDK_DIR" ] || [ ! -x "$BT/aapt2" ] || [ ! -f "$PLAT" ]; then
+  echo "Android SDK (build-tools/34.0.0 + platforms/android-34) not found." >&2
+  echo "Set ANDROID_HOME to your SDK directory, or place the SDK at ../sdk (see README)." >&2
+  exit 1
+fi
+command -v javac >/dev/null 2>&1 || { echo "javac not found: set JAVA_HOME to a JDK directory, or place a JDK at ../jdk (Temurin 17 works)." >&2; exit 1; }
+command -v zip >/dev/null 2>&1 || { echo "zip utility not found: install zip (e.g. apt install zip) and retry." >&2; exit 1; }
+if [ ! -f "$KEYSTORE" ]; then
+  echo "No debug keystore found; creating the standard Android debug keystore at $KEYSTORE"
+  mkdir -p "$(dirname "$KEYSTORE")"
+  keytool -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android \
+    -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+    -keyalg RSA -keysize 2048 -validity 10000
+fi
 
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
@@ -31,12 +59,14 @@ echo "== aapt2 link =="
   --version-name "$VER_NAME"
 
 echo "== javac =="
-find "$APP/java" "$OUT/gen" -name "*.java" > "$OUT/sources.txt"
-javac -encoding UTF-8 -source 8 -target 8 -parameters -nowarn -cp "$PLAT" -d "$OUT/classes" @"$OUT/sources.txt"
+SOURCES=()
+while IFS= read -r -d '' f; do SOURCES+=("$f"); done < <(find "$APP/java" "$OUT/gen" -name "*.java" -print0)
+javac -encoding UTF-8 -source 8 -target 8 -parameters -nowarn -cp "$PLAT" -d "$OUT/classes" "${SOURCES[@]}"
 
 echo "== d8 =="
-"$BT/d8" --lib "$PLAT" --min-api 24 --output "$OUT/dex" \
-  $(find "$OUT/classes" -name "*.class")
+CLASSES=()
+while IFS= read -r -d '' f; do CLASSES+=("$f"); done < <(find "$OUT/classes" -name "*.class" -print0)
+"$BT/d8" --lib "$PLAT" --min-api 24 --output "$OUT/dex" "${CLASSES[@]}"
 
 echo "== package dex =="
 cp "$OUT/base.apk" "$OUT/app.apk"
@@ -52,7 +82,7 @@ echo "== apksigner (v1+v2+v3) =="
   --out "$OUT/$APK_NAME" "$OUT/app-aligned.apk"
 
 echo "== verify =="
-"$BT/apksigner" verify --print-certs "$OUT/$APK_NAME" || true
+"$BT/apksigner" verify --print-certs "$OUT/$APK_NAME"
 "$BT/zipalign" -c 4 "$OUT/$APK_NAME" && echo "zipalign: OK"
 echo "== badging =="
 "$BT/aapt" dump badging "$OUT/$APK_NAME"

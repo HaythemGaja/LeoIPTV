@@ -20,13 +20,15 @@ Content comes only from the Xtream Codes login or M3U playlist you add. No chann
 
 ## Build
 
-Manual aapt2 + javac + d8 pipeline, Java only, no libraries, no Gradle.
+Manual aapt2 + javac + d8 pipeline, Java only, no libraries, no Gradle. Use Bash on Linux or WSL.
 
-Prerequisites (as siblings of this repo directory):
+Prerequisites — the script finds them in the sibling layout (`../jdk`, `../sdk`,
+`../debug.keystore` beside the repo directory) or in the standard locations:
 
-- `../jdk` — a JDK (Temurin 17 works)
-- `../sdk` — Android SDK with `build-tools/34.0.0` and `platforms/android-34/android.jar`
-- `../debug.keystore` — a debug keystore (the standard `android` password; any debug keystore works, the file itself is never committed)
+- JDK (Temurin 17 works): `JAVA_HOME`, `../jdk`, or `javac` on `PATH`
+- Android SDK with `build-tools/34.0.0` and `platforms/android-34/android.jar`: `ANDROID_HOME` (or `ANDROID_SDK_ROOT`), or `../sdk`
+- Debug keystore (standard `android` password; any debug keystore works, the file itself is never committed): `../debug.keystore`, else `$LEO_DEBUG_KEYSTORE`, else `~/.android/debug.keystore` — the script creates that standard file if none exists yet, so updating an existing install keeps working when it reuses the same keystore
+- `zip` utility on `PATH`
 
 Then run:
 

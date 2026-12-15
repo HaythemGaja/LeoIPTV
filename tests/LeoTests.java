@@ -146,6 +146,42 @@ public class LeoTests {
         eq("safe clean underscore unchanged", "a_b", DataCache.safe("a_b"));
         ok("safe sanitized keeps hash suffix", DataCache.safe("a/b").startsWith("a_b-"));
 
+        // ---- Pass 3: Api.safeMsg must not display credentials from exception messages ----
+        // MalformedURLException messages embed the full user-typed URL
+        // ("no protocol: <url>"), e.g. an M3U URL pasted without a scheme
+        // still carries its ?token=... into the on-screen error.
+        eq("safeMsg strips query with token",
+            "no protocol: cdn.example.com/list.m3u",
+            Api.safeMsg(new java.net.MalformedURLException(
+                "no protocol: cdn.example.com/list.m3u?token=SECRETTOKEN")));
+        eq("safeMsg strips Xtream query credentials",
+            "no protocol: ht!tp://panel.example.com/player_api.php",
+            Api.safeMsg(new java.net.MalformedURLException(
+                "no protocol: ht!tp://panel.example.com/player_api.php?username=u&password=SECRET")));
+        eq("safeMsg masks bare password assignment",
+            "login password=*** failed",
+            Api.safeMsg(new Exception("login password=SECRET failed")));
+        eq("safeMsg masks uppercase PASSWORD",
+            "PASSWORD=***",
+            Api.safeMsg(new Exception("PASSWORD=SECRET")));
+        eq("safeMsg plain message unchanged", "connect timed out",
+            Api.safeMsg(new Exception("connect timed out")));
+        eq("safeMsg hostname unchanged", "nonexistent.invalid.",
+            Api.safeMsg(new java.net.UnknownHostException("nonexistent.invalid.")));
+        eq("safeMsg http status unchanged", "Server returned HTTP 404",
+            Api.safeMsg(new Exception("Server returned HTTP 404")));
+
+        // ---- Pass 3: manifest security pins (backup off; only launcher exported) ----
+        String manifest = "";
+        try { manifest = new String(java.nio.file.Files.readAllBytes(
+            java.nio.file.Paths.get("app/AndroidManifest.xml")), "UTF-8"); }
+        catch (Exception ex) { ok("manifest readable: " + ex, false); }
+        ok("manifest allowBackup=false", manifest.contains("android:allowBackup=\"false\""));
+        ok("manifest exactly one exported=true",
+            manifest.split("android:exported=\"true\"", -1).length - 1 == 1);
+        ok("manifest non-launcher activities exported=false",
+            manifest.split("android:exported=\"false\"", -1).length - 1 >= 6);
+
         System.out.println("RESULT pass=" + pass + " fail=" + fail);
         System.exit(fail == 0 ? 0 : 1);
     }

@@ -305,6 +305,14 @@ public class Api {
     }
     public static String safeMsg(Exception e) {
         String m = e.getMessage();
-        return (m == null || m.length() == 0) ? e.toString() : m;
+        String s = (m == null || m.length() == 0) ? e.toString() : m;
+        // Exception messages can embed the full URL the user typed
+        // (MalformedURLException: "no protocol: <url>"), including any
+        // ?token= / ?username= / &password= it carried. This string is
+        // shown on screen, so drop query strings and mask any bare
+        // credential assignment. Host and path stay for debugging.
+        s = s.replaceAll("(?i)(password|username|token|api[_-]?key|secret|auth)=[^&\\s]*", "$1=***");
+        s = s.replaceAll("\\?[^\\s]*", "");
+        return s;
     }
 }
