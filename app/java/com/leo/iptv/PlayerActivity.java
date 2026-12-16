@@ -66,7 +66,24 @@ public class PlayerActivity extends Activity {
         }
     };
     private Runnable hideTick = new Runnable() {
-        public void run() { overlay.setVisibility(View.GONE); }
+        public void run() {
+            // Do not strand focus on a now-hidden button: the next OK
+            // would activate an invisible button, and LEFT/RIGHT would
+            // wander among hidden controls. Clearing overlay focus
+            // first puts keys back on the video (OK=pause,
+            // LEFT/RIGHT=seek, UP/DOWN=zap). Focus outside the overlay
+            // (e.g. Retry on an error) is left alone.
+            View f = getCurrentFocus();
+            if (f != null) {
+                View v = f;
+                while (v != null && v != overlay) {
+                    android.view.ViewParent p = v.getParent();
+                    v = (p instanceof View) ? (View) p : null;
+                }
+                if (v == overlay) f.clearFocus();
+            }
+            overlay.setVisibility(View.GONE);
+        }
     };
 
     private void saveProgress() {
@@ -210,8 +227,18 @@ public class PlayerActivity extends Activity {
         handler.removeCallbacks(progressTick);
         handler.removeCallbacks(hideTick);
     }
+    protected void onResume() {
+        super.onResume();
+        // Restart the 1s progress tick stopped in onPause. Playback
+        // itself stays paused (auto-resume remains a product choice).
+        handler.removeCallbacks(progressTick);
+        progressTick.run();
+    }
     protected void onPause() {
         super.onPause();
+        // Stop the 1s tick while paused: it used to keep updating
+        // views (and periodically writing progress) indefinitely.
+        handler.removeCallbacks(progressTick);
         saveProgress();
         try { video.pause(); } catch (Exception ignored) {}
     }

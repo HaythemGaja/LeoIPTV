@@ -8,6 +8,16 @@
             <corners android:radius="14dp" />
         </shape>
     </item>
+    <!-- Guide rows live in a ListView, where D-pad selection may arrive
+         as state_selected without state_focused; same look as focused.
+         (Grid cards take real focus, so this is inert there.) -->
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/leo_card_focus" />
+            <stroke android:width="2dp" android:color="@color/leo_accent" />
+            <corners android:radius="14dp" />
+        </shape>
+    </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
             <solid android:color="@color/leo_card_focus" />

@@ -26,6 +26,25 @@ public class GuideActivity extends Activity {
     private List<Item> allM3u = new ArrayList<Item>();
     private BaseAdapter adapter;
     private volatile int chanGen = 0;
+    // EPG replies arrive one per channel; notifying per arrival rebinds
+    // the whole visible list hundreds of times. Coalesce into one
+    // notify shortly after the first arrival of a burst (BaseAdapter
+    // has no per-item notify).
+    private final android.os.Handler uiHandler = new android.os.Handler();
+    private boolean notifyPending = false;
+    private final Runnable notifyRunnable = new Runnable() {
+        public void run() { notifyPending = false; adapter.notifyDataSetChanged(); }
+    };
+    private void notifySoon() {
+        if (!notifyPending) {
+            notifyPending = true;
+            uiHandler.postDelayed(notifyRunnable, 100);
+        }
+    }
+    protected void onDestroy() {
+        super.onDestroy();
+        uiHandler.removeCallbacks(notifyRunnable);
+    }
 
     public void onCreate(Bundle b) {
         super.onCreate(b);
@@ -61,6 +80,7 @@ public class GuideActivity extends Activity {
         });
         catList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                catList.setItemChecked(pos, true);
                 if (profile.isXtream()) loadChannels(pos == 0 ? null : cats.get(pos - 1).id);
                 else loadM3uChannels(pos == 0 ? "All" : ((String) p.getItemAtPosition(pos)));
             }
@@ -77,6 +97,7 @@ public class GuideActivity extends Activity {
                         for (Api.Cat c : cs) names.add(c.name);
                         catList.setAdapter(new ArrayAdapter<String>(GuideActivity.this,
                                 android.R.layout.simple_list_item_1, names));
+                        catList.setItemChecked(0, true);
                         loadChannels(null);
                     }});
                 }
@@ -93,6 +114,7 @@ public class GuideActivity extends Activity {
                             if (it.isLive() && !groups.contains(it.group)) groups.add(it.group);
                         catList.setAdapter(new ArrayAdapter<String>(GuideActivity.this,
                                 android.R.layout.simple_list_item_1, groups));
+                        catList.setItemChecked(0, true);
                         loadM3uChannels("All");
                     }});
                 }
@@ -148,7 +170,7 @@ public class GuideActivity extends Activity {
                             epgLines.set(pos, "No guide data from this provider");
                             nextLines.set(pos, "");
                         }
-                        adapter.notifyDataSetChanged();
+                        notifySoon();
                     }});
                 }
             });

@@ -8,6 +8,14 @@
             <corners android:radius="10dp" />
         </shape>
     </item>
+    <!-- ListView row selection (D-pad focus in a list) may arrive as
+         state_selected without state_focused; same pill as focused. -->
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/leo_accent" />
+            <corners android:radius="10dp" />
+        </shape>
+    </item>
     <item android:state_activated="true">
         <shape android:shape="rectangle">
             <solid android:color="@color/leo_pill" />

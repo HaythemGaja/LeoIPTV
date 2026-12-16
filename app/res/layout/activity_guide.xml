@@ -20,7 +20,7 @@
         <ListView android:id="@+id/g_cats" android:layout_width="232dp"
             android:layout_height="match_parent" android:background="@drawable/panel_bg"
             android:padding="8dp" android:divider="@null"
-            android:choiceMode="singleChoice" android:listSelector="@android:color/transparent" />
+            android:choiceMode="singleChoice" android:listSelector="@drawable/sidebar_row_bg" />
         <ListView android:id="@+id/g_chans" android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="match_parent" android:paddingLeft="16dp"
             android:divider="@null" android:dividerHeight="8dp"

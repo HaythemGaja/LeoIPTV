@@ -2,7 +2,10 @@ package com.leo.iptv;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public class Prefs {
     private static SharedPreferences sp(Context c) {
@@ -42,21 +45,50 @@ public class Prefs {
         for (Profile p : profiles(c)) if (p.name.equals(n)) return p;
         return null;
     }
-    public static List<Item> favorites(Context c) { return Item.listFromJson(sp(c).getString("favorites", "")); }
+    // Favorites are parsed once per process and cached (with a key set
+    // for isFav): isFav() runs inside every hero/focus update, so the
+    // old parse-per-call re-read the whole favorites JSON on each D-pad
+    // move. Writes invalidate the cache; favorites() returns a copy so
+    // callers may mutate their list freely. Single-process app, and
+    // toggle/clear are the only writers, so the cache cannot go stale.
+    private static List<Item> favCache;
+    private static Set<String> favKeys;
+    private static void loadFavCache(Context c) {
+        favCache = Item.listFromJson(sp(c).getString("favorites", ""));
+        favKeys = new HashSet<String>();
+        for (Item f : favCache) favKeys.add(f.key());
+    }
+    public static List<Item> favorites(Context c) {
+        synchronized (Prefs.class) {
+            if (favCache == null) loadFavCache(c);
+            return new ArrayList<Item>(favCache);
+        }
+    }
     public static boolean isFav(Context c, Item it) {
-        for (Item f : favorites(c)) if (f.key().equals(it.key())) return true;
-        return false;
+        if (it == null) return false;
+        synchronized (Prefs.class) {
+            if (favCache == null) loadFavCache(c);
+            return favKeys.contains(it.key());
+        }
     }
     public static void toggleFav(Context c, Item it) {
-        List<Item> f = favorites(c);
-        boolean found = false;
-        for (int i = f.size() - 1; i >= 0; i--) {
-            if (f.get(i).key().equals(it.key())) { f.remove(i); found = true; }
+        synchronized (Prefs.class) {
+            List<Item> f = favorites(c);
+            boolean found = false;
+            for (int i = f.size() - 1; i >= 0; i--) {
+                if (f.get(i).key().equals(it.key())) { f.remove(i); found = true; }
+            }
+            if (!found) f.add(it);
+            sp(c).edit().putString("favorites", Item.listToJson(f)).apply();
+            favCache = null; favKeys = null;
         }
-        if (!found) f.add(it);
-        sp(c).edit().putString("favorites", Item.listToJson(f)).apply();
     }
-    public static void clearFavs(Context c) { sp(c).edit().remove("favorites").apply(); }
+    public static void clearFavs(Context c) {
+        synchronized (Prefs.class) {
+            sp(c).edit().remove("favorites").apply();
+            favCache = null; favKeys = null;
+        }
+    }
     public static List<Item> recent(Context c) { return Item.listFromJson(sp(c).getString("recent", "")); }
     public static void addRecent(Context c, Item it) {
         List<Item> r = recent(c);

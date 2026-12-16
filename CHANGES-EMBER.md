@@ -743,3 +743,296 @@ Post-fix (this tree's script, unchanged flags/output otherwise):
 - Unchanged this pass: every other Java source, all of `app/res/`,
   `tests/run-tests.sh`, `.gitignore`, and `LeoIPTV-main (1).zip`
   (read-only; see duplicate-tree documentation above).
+
+---
+
+# Fourth pass (performance on 32-bit TV hardware + D-pad accessibility) — 2026-12-15
+
+Scope: only the two named themes, in the canonical tree the build uses
+(`app/java`, `app/res`, manifest — see pass 3). Passes 1–3 above were
+read, not redone; where a pass-4 fix closes a pass-1/2 found-not-fixed
+mechanism that falls under this theme (F5, F9, F11), that is noted.
+Bar applied: only measurable waste (counted/measured on this machine)
+or unreachable/invisible controls (traced in code/layout, with
+platform-resource evidence where the claim depends on it). Everything
+below that could not clear that bar was left and is listed under
+Reviewed / Found-not-fixed. Removals: none. The duplicate zip tree was
+not touched. No git operations, no emulator, no credentials/keystores
+in the tree. Verification builds ran in a disposable copy under the
+repo's former `.pass4-tmp/` (removed afterwards); this tree holds no
+build output.
+
+## Fixes applied (smallest correct change each)
+
+Performance:
+
+- **U1. `Prefs.isFav` re-parsed the whole favorites JSON on every call.**
+  `isFav` sat inside `updateHero` → `updateFavBtn` in Home and Browse,
+  i.e. once per D-pad focus move across cards, and each call ran
+  `favorites()` = SharedPreferences read + `Item.listFromJson` over
+  every favorite (unbounded user data, full plot strings included).
+  The same parse also ran per search keystroke via Browse extra rows.
+  Favorites now parse once per process into a cached list + key set
+  (`isFav` is a set lookup); `favorites()` returns a copy so callers
+  may mutate freely; `toggleFav`/`clearFavs` invalidate the cache.
+  Single-process app and those two are the only writers, so the cache
+  cannot go stale. [compile-verified via APK build; not JVM-pinnable
+  (needs Context/SharedPreferences)]
+- **U2. Guide rebound its whole list for every channel EPG reply
+  (closes F9).** One `notifyDataSetChanged()` per arrival — hundreds
+  of full visible-list rebinds for a large category. Verified by
+  `javap` that `BaseAdapter` (API 34 jar) has no per-item notify, so
+  arrivals now coalesce into one notify 100 ms after the first of a
+  burst (removed again in `onDestroy`). The initial and M3U-path
+  notifies stay immediate. [compile-verified]
+- **U3. Short-EPG fetches spawned a thread per channel.** Guide fired
+  `Api.shortEpg` once per channel (hundreds simultaneously; each
+  thread + socket held up to the 15 s/25 s timeouts), and Cards did
+  the same per visible live card. `shortEpg` now runs on a shared
+  4-thread pool in `Api`; caches/dedup and all other calls (login,
+  categories, streams — the interactive paths) keep the per-call
+  thread, so nothing interactive queues behind EPG work.
+  Thread count for a 500-channel Guide category: 500 → 4.
+  [compile-verified]
+- **U4. LogoCache bounded entry count, not bytes, and decoded every
+  logo at full size (closes F5).** 200 entries × a 1000×1500 poster
+  (6 MB decoded) is 1.2 GB of demand against a 32-bit TV heap, and a
+  single huge-dimension logo (e.g. 4000×4000 = 64 MB in one
+  allocation) could OOM the app outright during a scroll. Downloads
+  now read at most 4 MB, decode bounds first, downsample to a 1024 px
+  longest side (`LogoCache.sampleSize`, power-of-two, [pinned by
+  test]), and evict LRU by total bytes (24 MB) as well as count
+  (200). Downloads run on a 4-thread pool instead of a thread per
+  miss. Failures still show the initials tile (pass 1 fix 13).
+  [sampleSize pinned; decode/cache path compile-verified — BitmapFactory
+  cannot run against android.jar stubs]
+- **U5. `Item.initials()` compiled a regex on every call; `color()`
+  lower-cased a copy on every call.** Both run per card build
+  (Cards), per Guide/sidebar row bind. `initials()` is now a hand
+  scan over ASCII-alnum word breaks; `color()` uses case-insensitive
+  `regionMatches` scans. Outputs identical: a throwaway JVM probe
+  (old code copied verbatim vs the new logic) showed 0 diffs over an
+  18-name / 12-group corpus and **661 ms vs 95 ms per 400k
+  initials+color pairs (×6.9)** on this desktop JDK (ratio only —
+  absolute TV numbers will differ; the eliminated work, Pattern
+  compilation + split arrays + string copies per call, is the same).
+  [pinned by test, incl. accented/digit/single-char cases]
+- **U6. Cache loads parsed the same JSON twice.**
+  `DataCache.loadItems`/`loadM3u` built a `JSONArray` to validate,
+  then `Item.listFromJson` parsed the same string again — on the UI
+  thread, per Home resume (×2 kinds) and per Browse category tap.
+  One parse now (`parseItemsOrNull`), semantics unchanged: corrupt
+  top level → null (refetch), corrupt entry → skipped.
+  [compile-verified; org.json cannot run on the JVM harness]
+- **U7. Browse serialized and wrote whole categories/playlists on
+  the UI thread.** `saveItems`/`saveM3u` (thousands of items,
+  multi-MB JSON + flash write) ran inside `runOnUiThread` callbacks.
+  Browse now uses `DataCache.saveItemsAsync`/`saveM3uAsync` on a
+  single-thread executor (per-file order preserved, application
+  context captured). Home keeps the synchronous save deliberately:
+  its background callback must finish saving before the UI re-reads
+  the cache, and `recentTried*` would otherwise suppress the refetch.
+  Category saves stay synchronous (tens of entries). [compile-verified]
+- **U8. Browse search rebuilt ~84 cards per keystroke.** The dialog
+  watcher called `applyFilter` per character, which rebuilt the main
+  window (24 inflates) plus Continue/Recent/Favorites rows (≤60
+  inflates) every time. The filter result, hero and status still
+  update immediately per keystroke; the card rebuilds coalesce to
+  one 200 ms after the last keystroke (immediate on the load path).
+  Final state after typing stops is unchanged. [compile-verified]
+- **U9. Player progress tick kept running while paused.** The 1 s
+  tick removed its callbacks only in `onDestroy`; paused (Home key,
+  overlay exit) it kept setting texts and periodically writing
+  progress on a stopped activity indefinitely. `onPause` now removes
+  the tick and `onResume` restarts it (single chain: remove before
+  re-run, so the existing `onCreate` start cannot double-post).
+  Playback auto-resume is unchanged (G2 product choice). [compile-verified]
+
+D-pad accessibility:
+
+- **U10. Browse hero Play/Favorite stayed visible and focusable with
+  no hero item.** `clearHero` emptied texts but never hid the
+  buttons, so in an empty category the D-pad could focus Play and
+  press OK for nothing (both handlers no-op on a null hero). Home
+  already hides them in the same situation; Browse now mirrors it
+  (hidden on clear, shown again by `updateHero`/`updateFavBtn` for a
+  real item). [compile-verified]
+- **U11. Guide categories and Search results had invisible focus.**
+  Both lists use `simple_list_item_1`, whose platform layout
+  (`~/Android/Sdk/platforms/android-34/data/res/layout/simple_list_item_1.xml`,
+  read this pass) is a bare `TextView` with **no background**, and
+  both layouts overrode `listSelector` with transparent — so the
+  D-pad-focused row drew nothing at all. Fix: `g_cats` and
+  `s_results` now use `@drawable/sidebar_row_bg` as selector, and
+  that selector plus `card_selector` gained a `state_selected`
+  branch identical to their focused look (ListView D-pad selection
+  may arrive as selected-without-focused on the row drawable; where
+  focused already propagates the extra branch is inert). Guide also
+  now marks the current category (`setItemChecked` initially and on
+  tap, as Browse already did). Guide channel rows keep their own
+  `card_selector` background, now with the selected branch.
+  [pinned by source tests; runtime focus glow unverified without a device]
+- **U12. Player overlay hid with focus stranded on an invisible
+  button (closes the focus half of F11).** After the 5 s auto-hide,
+  OK activated the hidden focused button (e.g. −30 s or Favorite when
+  the user expected pause) and LEFT/RIGHT wandered among hidden
+  controls. `hideTick` now clears focus first when the focused view
+  is inside the overlay (parent walk; Retry/error focus outside the
+  overlay is untouched), then hides — keys act on the video again
+  (OK=pause, LEFT/RIGHT=seek, UP/DOWN=zap, per the on-screen hint).
+  [compile-verified]
+
+## Reviewed under this theme; no change (evidence)
+
+- **Cards are reachable and visibly focused.** `grid_item.xml` root
+  is `focusable=true` with `card_selector` (focused branch), plus
+  the code scale/elevation. No change.
+- **Player UP/DOWN-zap does not strand any control.** The transport
+  row is a single horizontal row (−30 s, Play, +30 s, SeekBar,
+  Favorite); every control is reachable with LEFT/RIGHT, which
+  `dispatchKeyEvent` already delegates to focus movement/seek-adjust
+  whenever a Button/SeekBar holds focus. There are no vertical
+  controls to reach, and UP/DOWN channel-zap is the documented,
+  on-screen-hinted behavior. (The SeekBar joins the focus order once
+  prepared for VOD; for LIVE it stays GONE.) No change — see H5 for
+  the one related wart left alone.
+- **Buttons elsewhere are focusable with visible states.** Settings,
+  Login (incl. programmatically created Enter/Delete), Search and
+  hero buttons are `Button`s (focusable by default) on
+  `button_selector`/`accent_button`/`outline_button`, all verified
+  to carry `state_focused` looks. No change.
+- **EditText focus indication** rests on the cursor + TV IME (fields
+  use a flat `leo_input_bg` color; no focused outline drawable).
+  Left: it is the platform affordance, and adding outline selectors
+  to six fields is a visual change beyond a smallest fix.
+- **Guide M3U double notify** (`setChannels` notifies, then again
+  after filling "no guide data" lines) coalesces into one layout
+  pass because both fire before a draw. Left (U2 covers the
+  per-arrival case).
+- **Browse category (`saveCats`) writes stay synchronous** — tens of
+  entries, sub-ms JSON; only the unbounded item/playlist writes
+  moved (U7).
+
+## Tests (exact)
+
+- Baseline before any pass-4 edit: **77 pass, 0 fail, exit 0**
+  (re-run this session; first attempt hit a transient /tmp quota
+  error from parallel sessions, passed cleanly with `TMPDIR` on the
+  home filesystem).
+- Evidence probes before fixes: initials/color corpus+bench (U5:
+  0 diffs, ×6.9 — see U5); `javap` on the API 34 jar (BaseAdapter
+  has no per-item notify → U2 batching; `Bitmap.getByteCount` present
+  → U4); platform `simple_list_item_1.xml` has no background (U11).
+- Added 19 pins to `tests/LeoTests.java` (U5: 9 output-preservation
+  cases; U4: 6 `sampleSize` bounds; U11: 4 source pins for selectors/
+  selected states). `tests/run-tests.sh` SRC gained `LogoCache.java`
+  (its class init is pure Java; `sampleSize` never touches stubs).
+  Pre-fix run: **exit 1, 6 compile errors** (`sampleSize` missing) —
+  the preservation/selector pins could not run until compile passed,
+  consistent with pass 1's pre-fix compile failure.
+- Post-fix run: **96 pass, 0 fail, exit 0** (`RESULT pass=96 fail=0`).
+- Still not pinnable on this harness (documented, not faked):
+  U1/U2/U3/U6/U7/U8/U9/U10/U12 runtime behavior and U4's BitmapFactory
+  decode (android.jar stubs throw). Those are compile-verified via
+  the full APK build below, as in passes 1–2.
+
+## Build verification (exact; disposable copy)
+
+Pre-fix baseline was not re-built (passes 1–3 built this tree;
+baseline tests above cover the logic). Post-fix: full tree copied
+(`app/`, `build-apk.sh`, `README.md`) to `.pass4-tmp/build-copy/`,
+built there with the tree's own script and standard env
+(`ANDROID_HOME`, `JAVA_HOME`; existing `~/.android/debug.keystore`):
+
+- **Exit 0, BUILD OK** on attempt 1. APK 100,519 bytes (96,423 in
+  passes 1–3; +4,096 from the added code/drawables),
+  `versionCode='6' versionName='3.0'`, minSdk 24 / targetSdk 34.
+  aapt2 compile+link (validates the U11 layout/drawable edits),
+  javac (same known deprecated-API note), d8, zipalign OK, unmasked
+  apksigner verify OK (debug certificate).
+- The copy and probe directory were deleted afterwards. Tree
+  verified clean by find: no `build/`, `*.apk`, or `*.keystore`
+  under the repo; `LeoIPTV-main (1).zip` byte-identical (74,942
+  bytes, Dec 14 timestamp).
+
+## Found-not-fixed (pass-4 additions; F1–F20/G1–G5 otherwise stand, with F5/F9/F11 closed by U4/U2/U12 above)
+
+- **H1. Cache loads still parse on the UI thread** (Browse
+  cached-category/M3U paths, Home resume MOVIE+SERIES). U6 halved
+  the parse cost; moving the loads themselves off-thread means
+  restructuring `loadItems`/`loadM3u` completion behind the existing
+  generation guards — larger than a smallest fix and unverifiable
+  here without a device. Mechanism is now: one full JSON parse of
+  the category file per tap/resume on the main thread.
+- **H2. `ProgressStore.save` file IO still runs on the UI thread**
+  (player 15 s autosave, pause/destroy/zap saves; ≤50 entries).
+  Async-ifying it needs ordering against `clearProfile` on profile
+  delete (a queued save must not resurrect a deleted profile's
+  entry), i.e. all progress writes through one serialized queue —
+  deliberate design, left. (F20 stands.)
+- **H3. Guide still fetches EPG eagerly for every channel in the
+  category** (now 4-wide via U3, batched rebinds via U2). Visible-row-
+  only fetching would cut requests further but changes what the
+  Guide shows while scrolling and when rows recycle — a behavior
+  decision. Queued fetches also still run to completion after
+  leaving the Guide (identity guard makes their UI posts harmless);
+  cancellation needs plumbing handles through `Api.shortEpg`.
+- **H4. U4's 1024 px decode cap softens hero backdrops** sourced
+  from very large posters (cards display far smaller and are
+  unaffected materially). Deliberate tradeoff for a bounded heap on
+  32-bit hardware; raise `MAX_DIM` if a device proves to have room.
+- **H5. Player initial focus lands on the first transport button**,
+  so the first OK press activates that button (−30 s for VOD, Play
+  for LIVE) instead of toggling pause as the hint line suggests.
+  Moving initial focus off the buttons would make them harder to
+  discover/reach; left as designed (see Reviewed).
+
+## Unverified plainly
+
+- No emulator or device was started (brief forbids it). U1–U3,
+  U6–U10 and U12 are verified by the full APK compilation, JVM pins
+  where pure logic exists, and code/layout tracing only — actual
+  focus movement/glow, search-debounce feel, tick restart, async
+  save timing and favorites-cache behavior on a real TV/provider
+  are unproven at runtime.
+- U11's selected-state branches: if the platform already propagates
+  `state_focused` to ListView-selected rows, the new branches are
+  inert; if it propagates only `state_selected` (the mechanism the
+  fix targets), focus now shows. Either way the selector drawable
+  itself is now non-transparent for Guide/Search lists, which is
+  probe-verified at the resource level only.
+- U5's ×6.9 is a desktop-JDK ratio (400k pairs, this machine); it
+  evidences the eliminated per-call work, not a TV timing claim.
+- U4's bounds-decode/downsample and byte-eviction paths cannot
+  execute against android.jar stubs; `sampleSize` arithmetic is
+  pinned, pixel behavior is compile-verified only. Nothing
+  network-facing was exercised; tests/probes are offline.
+
+## Files changed (fourth pass)
+
+- `app/java/com/leo/iptv/Item.java` (U5)
+- `app/java/com/leo/iptv/Prefs.java` (U1)
+- `app/java/com/leo/iptv/Api.java` (U3: EPG pool)
+- `app/java/com/leo/iptv/LogoCache.java` (U4: byte-bound LRU,
+  downsampled decode, download pool)
+- `app/java/com/leo/iptv/DataCache.java` (U6 single-parse loads,
+  U7 async save helpers)
+- `app/java/com/leo/iptv/BrowseActivity.java` (U7 save call sites,
+  U8 rebuild coalescing, U10 hero buttons)
+- `app/java/com/leo/iptv/GuideActivity.java` (U2 notify coalescing,
+  U11 category checked marking)
+- `app/java/com/leo/iptv/PlayerActivity.java` (U9 tick lifecycle,
+  U12 overlay focus clearing)
+- `app/res/drawable/sidebar_row_bg.xml`, `card_selector.xml`
+  (U11 selected states)
+- `app/res/layout/activity_guide.xml` (`g_cats` selector),
+  `activity_search.xml` (`s_results` selector) (U11)
+- `tests/LeoTests.java` (+19 pins; 77 → 96),
+  `tests/run-tests.sh` (SRC + `LogoCache.java`)
+- This file (fourth-pass section appended).
+- Unchanged this pass: `HomeActivity.java`, `LoginActivity.java`,
+  `SearchActivity.java`, `SettingsActivity.java`, `Cards.java`,
+  `Play.java`, `PlaylistParser.java`, `Profile.java`,
+  `ProgressStore.java`, `Ui.java`, `AndroidManifest.xml`, every other
+  layout/drawable/value, `build-apk.sh`, `README.md`, `.gitignore`,
+  and `LeoIPTV-main (1).zip` (byte-identical).

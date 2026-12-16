@@ -22,5 +22,5 @@
     <ListView android:id="@+id/s_results" android:layout_width="match_parent"
         android:layout_height="0dp" android:layout_weight="1" android:paddingTop="8dp"
         android:divider="@null" android:dividerHeight="8dp"
-        android:listSelector="@android:color/transparent" />
+        android:listSelector="@drawable/sidebar_row_bg" />
 </LinearLayout>

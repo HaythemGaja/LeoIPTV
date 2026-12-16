@@ -19,6 +19,11 @@ public class LeoTests {
         if (!c) System.out.println("  want=[" + want + "] got=[" + got + "]");
         ok(name, c);
     }
+    private static String readFileOrEmpty(String path) {
+        try { return new String(java.nio.file.Files.readAllBytes(
+            java.nio.file.Paths.get(path)), "UTF-8"); }
+        catch (Exception ex) { return ""; }
+    }
 
     public static void main(String[] args) {
         // ---- Api.normalizeHost ----
@@ -181,6 +186,43 @@ public class LeoTests {
             manifest.split("android:exported=\"true\"", -1).length - 1 == 1);
         ok("manifest non-launcher activities exported=false",
             manifest.split("android:exported=\"false\"", -1).length - 1 >= 6);
+
+        // ---- Pass 4: initials/color hot path keeps identical output ----
+        // (Mechanism: the old initials() compiled a regex per call and
+        // color() lower-cased per call; both run per card build / row
+        // bind. New code must preserve every output above plus these.)
+        eq("initials single char", "A", new Item("a", "", "LIVE", "u", "").initials());
+        eq("initials digits", "12", new Item("123", "", "LIVE", "u", "").initials());
+        eq("initials numeric words", "91", new Item("9-1-1", "", "LIVE", "u", "").initials());
+        eq("initials accented separator", "CN", new Item("Café Noir", "", "LIVE", "u", "").initials());
+        eq("initials padded words", "XY", new Item("  x  y ", "", "LIVE", "u", "").initials());
+        ok("color SPORTS upper", new Item("x", "SPORTS", "LIVE", "u", "").color() == 0xFF16A34A);
+        ok("color kid substring", new Item("x", "KidStuff", "LIVE", "u", "").color() == 0xFFD97706);
+        ok("color first-match order", new Item("x", "newsport", "LIVE", "u", "").color() == 0xFF2563EB);
+        ok("color empty group default", new Item("x", "", "LIVE", "u", "").color() == 0xFF00C2A8);
+
+        // ---- Pass 4: LogoCache downsampling bounds a single bitmap ----
+        eq("sampleSize exact fit", 1, LogoCache.sampleSize(1024, 1024, 1024));
+        eq("sampleSize double width", 2, LogoCache.sampleSize(2048, 1024, 1024));
+        eq("sampleSize poster", 4, LogoCache.sampleSize(4000, 3000, 1024));
+        eq("sampleSize small", 1, LogoCache.sampleSize(300, 200, 1024));
+        eq("sampleSize zero bounds", 1, LogoCache.sampleSize(0, 0, 1024));
+        eq("sampleSize panoramic", 16, LogoCache.sampleSize(10000, 100, 1024));
+
+        // ---- Pass 4: Guide/Search list focus must be visible ----
+        // simple_list_item_1 has no background and both layouts set a
+        // transparent listSelector, so without a selected-state selector
+        // drawable the focused row is invisible.
+        String guideLayout = readFileOrEmpty("app/res/layout/activity_guide.xml");
+        String searchLayout = readFileOrEmpty("app/res/layout/activity_search.xml");
+        String sidebarBg = readFileOrEmpty("app/res/drawable/sidebar_row_bg.xml");
+        String cardSel = readFileOrEmpty("app/res/drawable/card_selector.xml");
+        ok("guide cats visible selector",
+            guideLayout.contains("android:listSelector=\"@drawable/sidebar_row_bg\""));
+        ok("search results visible selector",
+            searchLayout.contains("android:listSelector=\"@drawable/sidebar_row_bg\""));
+        ok("sidebar selector has selected state", sidebarBg.contains("android:state_selected=\"true\""));
+        ok("card selector has selected state", cardSel.contains("android:state_selected=\"true\""));
 
         System.out.println("RESULT pass=" + pass + " fail=" + fail);
         System.exit(fail == 0 ? 0 : 1);

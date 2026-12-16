@@ -88,6 +88,14 @@ public class Api {
     }
     private static void bg(Runnable r) { new Thread(r).start(); }
 
+    // Short-EPG fetches run on a small shared pool, not a thread per
+    // call: the Guide fires one per channel (hundreds at once for a
+    // large category), and hundreds of simultaneous threads/sockets
+    // crush a 32-bit TV box. Other calls keep the per-call thread so
+    // interactive work is never queued behind EPG fetches.
+    private static final java.util.concurrent.ExecutorService EPG_POOL =
+            java.util.concurrent.Executors.newFixedThreadPool(4);
+
     // Validate an Xtream login. Returns account line on success, error otherwise.
     public static void validateXtream(final Profile p, final Cb<String> cb) {
         bg(new Runnable() { public void run() {
@@ -248,7 +256,7 @@ public class Api {
         final String key = p.name + "|" + streamId;
         Epg cached = epgCache.get(key);
         if (cached != null) { cb.done(cached, null); return; }
-        bg(new Runnable() { public void run() {
+        EPG_POOL.execute(new Runnable() { public void run() {
             Epg epg = new Epg();
             try {
                 JSONObject root = new JSONObject(fetch(xtreamUrl(p, "get_short_epg&stream_id="

@@ -30,25 +30,45 @@ public class Item {
     }
     public boolean isLive() { return "LIVE".equals(type); }
 
+    private static boolean isAlnum(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+    }
+    // Hand scan (no regex): initials()/color() run per card build and per
+    // list-row bind, and the old replaceAll compiled a Pattern on every
+    // call. Punctuation is a word break, not deleted: "Spider-Man" ->
+    // "SM", not "SP". Case mapping uses ROOT so a Turkish locale cannot
+    // turn "i" into a dotted capital. Output is identical to the regex
+    // version (pinned by tests).
     public String initials() {
         String n = name == null ? "" : name;
-        // Punctuation is a word break, not deleted: "Spider-Man" -> "SM",
-        // not "SP". Case mapping uses ROOT so a Turkish locale cannot
-        // turn "i" into a dotted capital.
-        String[] p = n.replaceAll("[^A-Za-z0-9]+", " ").trim().split("\\s+");
-        if (p.length == 0 || p[0].length() == 0) return "?";
-        if (p.length == 1) return p[0].substring(0, Math.min(2, p[0].length())).toUpperCase(Locale.ROOT);
-        return ("" + p[0].charAt(0) + p[1].charAt(0)).toUpperCase(Locale.ROOT);
+        int len = n.length(), i = 0;
+        while (i < len && !isAlnum(n.charAt(i))) i++;
+        if (i >= len) return "?";
+        int w1s = i;
+        while (i < len && isAlnum(n.charAt(i))) i++;
+        int w1e = i;
+        while (i < len && !isAlnum(n.charAt(i))) i++;
+        if (i >= len) return n.substring(w1s, Math.min(w1e, w1s + 2)).toUpperCase(Locale.ROOT);
+        char a = n.charAt(w1s), b = n.charAt(i);
+        return ("" + a + b).toUpperCase(Locale.ROOT);
+    }
+    private static boolean containsCi(String s, String needle) {
+        int n = needle.length();
+        for (int i = 0; i + n <= s.length(); i++)
+            if (s.regionMatches(true, i, needle, 0, n)) return true;
+        return false;
     }
     public int color() {
-        String g = group == null ? "" : group.toLowerCase(Locale.ROOT);
-        if (g.contains("news")) return 0xFF2563EB;
-        if (g.contains("sport")) return 0xFF16A34A;
-        if (g.contains("movie")) return 0xFFE50914;
-        if (g.contains("kid")) return 0xFFD97706;
-        if (g.contains("doc")) return 0xFF7C3AED;
-        if (g.contains("music")) return 0xFFDB2777;
-        if (g.contains("series")) return 0xFF0891B2;
+        // Case-insensitive contains without lower-casing a copy per call
+        // (same Locale-independent result for the ASCII needles below).
+        String g = group == null ? "" : group;
+        if (containsCi(g, "news")) return 0xFF2563EB;
+        if (containsCi(g, "sport")) return 0xFF16A34A;
+        if (containsCi(g, "movie")) return 0xFFE50914;
+        if (containsCi(g, "kid")) return 0xFFD97706;
+        if (containsCi(g, "doc")) return 0xFF7C3AED;
+        if (containsCi(g, "music")) return 0xFFDB2777;
+        if (containsCi(g, "series")) return 0xFF0891B2;
         return 0xFF00C2A8;
     }
     public JSONObject toJson() {

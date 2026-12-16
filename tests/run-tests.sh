@@ -22,6 +22,6 @@ JAVA_BIN="$(dirname "$JAVAC")/java"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/classes"
-SRC="app/java/com/leo/iptv/Api.java app/java/com/leo/iptv/Item.java app/java/com/leo/iptv/Profile.java app/java/com/leo/iptv/PlaylistParser.java app/java/com/leo/iptv/ProgressStore.java app/java/com/leo/iptv/DataCache.java tests/LeoTests.java"
+SRC="app/java/com/leo/iptv/Api.java app/java/com/leo/iptv/Item.java app/java/com/leo/iptv/Profile.java app/java/com/leo/iptv/PlaylistParser.java app/java/com/leo/iptv/ProgressStore.java app/java/com/leo/iptv/DataCache.java app/java/com/leo/iptv/LogoCache.java tests/LeoTests.java"
 "$JAVAC" -encoding UTF-8 -cp "$JAR" -d "$OUT/classes" $SRC
 "$JAVA_BIN" -cp "$OUT/classes:$JAR" com.leo.iptv.LeoTests

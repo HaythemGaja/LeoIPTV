@@ -88,8 +88,7 @@ public class DataCache {
     public static List<Item> loadItems(Context c, String profile, String mode, String catKey) {
         String s = load(c, profile, "items", mode + "|" + catKey);
         if (s == null) return null;
-        try { new JSONArray(s); } catch (Exception e) { return null; }
-        return Item.listFromJson(s);
+        return parseItemsOrNull(s);
     }
     public static void saveItems(Context c, String profile, String mode, String catKey, List<Item> items) {
         save(c, profile, "items", mode + "|" + catKey, Item.listToJson(items));
@@ -98,11 +97,42 @@ public class DataCache {
     public static List<Item> loadM3u(Context c, String profile) {
         String s = load(c, profile, "m3u", "all");
         if (s == null) return null;
-        try { new JSONArray(s); } catch (Exception e) { return null; }
-        return Item.listFromJson(s);
+        return parseItemsOrNull(s);
     }
     public static void saveM3u(Context c, String profile, List<Item> items) {
         save(c, profile, "m3u", "all", Item.listToJson(items));
+    }
+    // One parse instead of validation-parse + listFromJson re-parse of
+    // the same string (these loads run on the UI thread per resume /
+    // category tap). Semantics unchanged: top-level corrupt JSON ->
+    // null (caller refetches); one corrupt entry -> skipped.
+    private static List<Item> parseItemsOrNull(String s) {
+        try {
+            JSONArray a = new JSONArray(s);
+            List<Item> out = new ArrayList<Item>();
+            for (int i = 0; i < a.length(); i++) {
+                try { out.add(Item.fromJson(a.getJSONObject(i))); }
+                catch (Exception ignored) {}
+            }
+            return out;
+        } catch (Exception e) { return null; }
+    }
+    // Browse saves whole categories/playlists (thousands of items):
+    // serializing + writing them inside runOnUiThread stalls the
+    // screen on slow TV storage, so Browse uses these single-thread-
+    // executor variants (per-file order preserved). Home keeps the
+    // synchronous save: its background callback saves before the UI
+    // re-reads the cache, and that ordering must stay.
+    private static final java.util.concurrent.ExecutorService SAVE_EXEC =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    public static void saveItemsAsync(final Context c, final String profile, final String mode,
+                                      final String catKey, final List<Item> items) {
+        final Context ac = c.getApplicationContext();
+        SAVE_EXEC.execute(new Runnable() { public void run() { saveItems(ac, profile, mode, catKey, items); } });
+    }
+    public static void saveM3uAsync(final Context c, final String profile, final List<Item> items) {
+        final Context ac = c.getApplicationContext();
+        SAVE_EXEC.execute(new Runnable() { public void run() { saveM3u(ac, profile, items); } });
     }
     // Delete every cached file for one profile (called when the profile is deleted).
     public static void clearProfile(Context c, String profile) {

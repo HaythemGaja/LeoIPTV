@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
@@ -63,6 +64,12 @@ public class BrowseActivity extends Activity {
     // category chosen afterwards.
     private volatile int catGen = 0, itemGen = 0;
     private Item heroItem;
+    // Search-dialog rebuilds are coalesced (see applyFilter): each
+    // keystroke used to inflate the main window plus all extra rows.
+    private final Handler uiHandler = new Handler();
+    private final Runnable rebuildRowsRunnable = new Runnable() {
+        public void run() { buildRow(); buildExtraRows(); }
+    };
 
     private static final int ROW_NAV = 0, ROW_HEADER = 1, ROW_CAT = 2;
     private static class SideRow {
@@ -160,6 +167,10 @@ public class BrowseActivity extends Activity {
             progressMap.put(e.item.key(), e);
         buildExtraRows();
         if (heroItem != null) updateHero(heroItem);
+    }
+    protected void onDestroy() {
+        super.onDestroy();
+        uiHandler.removeCallbacks(rebuildRowsRunnable);
     }
 
     // ---- Sidebar ----
@@ -322,7 +333,7 @@ public class BrowseActivity extends Activity {
                     if (err != null) { statusView.setText(err); return; }
                     m3uFromCache = false;
                     allM3u = items;
-                    DataCache.saveM3u(BrowseActivity.this, profile.name, items);
+                    DataCache.saveM3uAsync(BrowseActivity.this, profile.name, items);
                     deriveGroups();
                     buildSidebar();
                     loadItems(false);
@@ -368,7 +379,7 @@ public class BrowseActivity extends Activity {
                     if (myGen != itemGen) return;
                     if (err != null) { statusView.setText(err); return; }
                     baseItems = items;
-                    DataCache.saveItems(BrowseActivity.this, profile.name, mode, reqCatKey, items);
+                    DataCache.saveItemsAsync(BrowseActivity.this, profile.name, mode, reqCatKey, items);
                     finishLoad(false);
                 }});
             }
@@ -395,7 +406,7 @@ public class BrowseActivity extends Activity {
                         if (err != null) { statusView.setText(err); return; }
                         m3uFromCache = false;
                         allM3u = items;
-                        DataCache.saveM3u(BrowseActivity.this, profile.name, items);
+                        DataCache.saveM3uAsync(BrowseActivity.this, profile.name, items);
                         deriveGroups();
                         buildSidebar();
                         loadItems(false);
@@ -462,8 +473,17 @@ public class BrowseActivity extends Activity {
         }
         rowStart = 0;
         selPos = 0;
-        buildRow();
-        buildExtraRows();
+        if (takeFocus) {
+            uiHandler.removeCallbacks(rebuildRowsRunnable);
+            buildRow();
+            buildExtraRows();
+        } else {
+            // From the search dialog (per keystroke): the filter result,
+            // hero and status above already updated; coalesce the card
+            // rebuilds so a typing burst inflates once, not per char.
+            uiHandler.removeCallbacks(rebuildRowsRunnable);
+            uiHandler.postDelayed(rebuildRowsRunnable, 200);
+        }
         if (!shown.isEmpty()) {
             updateHero(shown.get(0));
             if (takeFocus) focusCard(0);
@@ -630,6 +650,7 @@ public class BrowseActivity extends Activity {
     // ---- Hero ----
     private void updateHero(final Item it) {
         heroItem = it;
+        playBtn.setVisibility(View.VISIBLE);
         heroKicker.setText((it.isLive() ? "LIVE TV" : ("MOVIE".equals(it.type) ? "MOVIE" : "SERIES"))
                 + (it.group.length() > 0 ? "  •  " + it.group : ""));
         heroName.setText(it.name);
@@ -673,9 +694,14 @@ public class BrowseActivity extends Activity {
         heroInfo.setText("");
         heroEpg.setText("");
         backdrop.setVisibility(View.GONE);
-        updateFavBtn();
+        // No hero item: the Play/Favorite buttons must not stay visible
+        // and focusable doing nothing (Home hides them the same way);
+        // updateHero/updateFavBtn show them again for a real item.
+        playBtn.setVisibility(View.GONE);
+        favBtn.setVisibility(View.GONE);
     }
     private void updateFavBtn() {
+        favBtn.setVisibility(View.VISIBLE);
         favBtn.setText(heroItem != null && Prefs.isFav(this, heroItem) ? "★ Favorite" : "☆ Favorite");
     }
     private void updateStatus() {
